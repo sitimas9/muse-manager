@@ -1,0 +1,14 @@
+# Kunci tanda tangan lokal — JANGAN PERNAH dipublikasikan
+debug.keystore
+*.keystore
+*.jks
+
+# Toolchain & hasil build
+tools/
+build/
+*.apk
+*.idsig
+build.log
+
+# Lain-lain
+.DS_Store
