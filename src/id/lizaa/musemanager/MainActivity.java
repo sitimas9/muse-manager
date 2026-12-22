@@ -86,7 +86,7 @@ import java.util.concurrent.Executor;
  */
 public class MainActivity extends Activity {
     private static final String HOME_URL = "https://muse.ai";
-    private static final String CURRENT_VERSION = "3.14-preview";
+    private static final String CURRENT_VERSION = "3.15-preview";
     // UA Chrome desktop buat Mode desktop (v3.3): layout muse.ai versi
     // layar lebar, mis. edit File sistem yang sempit di tampilan mobile.
     private static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) "
@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
     private AccountStore store;
     private List<Account> accounts = new ArrayList<>();
 
-    private WebView webView;
+    private MuseWebView webView;
     private Account activeAccount;
     private LocalProxyBridge bridge;
     private TextView statusBar;
@@ -163,12 +163,18 @@ public class MainActivity extends Activity {
     private MouseOverlay mouseOverlay;
     private boolean mouseMode;
     private boolean mouseHintShown;
-    private float touchDownX, touchDownY;
-    private long touchDownMs;
+    private int keyboardRequest;
 
     private final Executor mainExecutor = runnable -> runOnUiThread(runnable);
 
-    private boolean dark;
+    private boolean dark, black;
+    private int accentIndex;
+    private static final int[] ACCENTS = {0xFF185ACB,0xFF007260,0xFF7136BE,0xFFAF275E};
+    private static final int[] LIGHT_ACCENTS = {0xFF96C2FF,0xFF69E2C8,0xFFCBADFF,0xFFFFA7C8};
+    private static final int[][] BUTTON_COLORS = {{0xFF0967D8,0xFF444ADE},{0xFF00796A,0xFF006357},
+            {0xFF813ED5,0xFF5739BB},{0xFFBA2466,0xFF9C2050}};
+    private static final String[] MODES = {"Ikuti sistem","Terang","Gelap","Hitam AMOLED"};
+    private static final String[] COLORS = {"Biru","Hijau laut","Ungu","Merah muda"};
     private PrivacyGate gate;
     private static final java.util.concurrent.ExecutorService STORE_IO =
             java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -180,6 +186,22 @@ public class MainActivity extends Activity {
     private boolean warmed;
     private final java.util.Map<String,String> health = new java.util.HashMap<>();
 
+    private static int choice(Context ctx,String key) {
+        int n = ctx.getSharedPreferences("options",MODE_PRIVATE).getInt(key,0);
+        return n >= 0 && n < 4 ? n : 0;
+    }
+
+    @Override protected void attachBaseContext(Context base) {
+        int mode = choice(base,"theme");
+        if (mode != 0) {
+            android.content.res.Configuration config = new android.content.res.Configuration();
+            config.uiMode = mode == 1 ? android.content.res.Configuration.UI_MODE_NIGHT_NO
+                    : android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            base = base.createConfigurationContext(config);
+        }
+        super.attachBaseContext(base);
+    }
+
     private void palette() {
         dark = (getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
@@ -189,6 +211,12 @@ public class MainActivity extends Activity {
             TEXT = 0xFFF2F6FE; MUTED = 0xFFB3C0D4; ACCENT = 0xFF96C2FF;
             GREEN = 0xFF6CDAB3; RED = 0xFFFF929F;
         }
+        black = choice(this,"theme") == 3;
+        if (black) { BG = Color.BLACK; CARD = 0xFF0D0D0F; FIELD = 0xFF1C1D22; }
+        accentIndex = choice(this,"accent");
+        ACCENT = (dark ? LIGHT_ACCENTS : ACCENTS)[accentIndex];
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     }
@@ -224,6 +252,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        cancelKeyboardRequest();
         foreground = false;
         capture.cancel(null);
         if (gate.enabled() || capture.accessed || callMode) warm.clear();
@@ -317,13 +346,13 @@ public class MainActivity extends Activity {
         if (empty) { favoritesOnly = false; query = ""; }
         LinearLayout page = column();
         page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                dark ? new int[]{BG,0xFF111C2D} : new int[]{Color.WHITE, BG, 0xFFEAF3FF}));
+                dark ? new int[]{BG,black ? BG : 0xFF111C2D} : new int[]{Color.WHITE, BG, tint(BG,0.06f)}));
         page.setPadding(dp(16), dp(10), dp(16), dp(8));
         LinearLayout header = row();
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_launcher);
         if (!empty) header.addView(logo, dp(40), dp(40));
-        TextView brand = text(empty ? "Uji 3.14" : "Muse Manager", empty ? 13 : 19,
+        TextView brand = text(empty ? "Uji 3.15" : "Muse Manager", empty ? 13 : 19,
                 empty ? ACCENT : TEXT, true);
         oneLine(brand);
         brand.setPadding(dp(8),0,0,0);
@@ -490,7 +519,7 @@ public class MainActivity extends Activity {
             root.setOnClickListener(v -> openAccount(bound));
             LinearLayout top = row();
             avatar.setGravity(Gravity.CENTER);
-            avatar.setBackground(rounded(dark ? 0xFF263E60 : 0xFFDFECFF, 24));
+            avatar.setBackground(rounded(tint(CARD,dark ? .18f : .11f), 24));
             top.addView(avatar, dp(44), dp(44));
             LinearLayout details = column();
             details.setPadding(dp(12),0,0,0);
@@ -927,8 +956,78 @@ public class MainActivity extends Activity {
         return ms < 1000 ? GREEN : ms < 3000 ? (dark ? 0xFFFFCB77 : 0xFF905500) : RED;
     }
 
+    private void appearance() {
+        LinearLayout options = panel();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(options);
+        options.addView(text("Tema aplikasi",14,MUTED,true));
+        android.widget.RadioGroup modes = new android.widget.RadioGroup(this);
+        android.widget.RadioButton[] choices = new android.widget.RadioButton[MODES.length];
+        for (int i=0;i<MODES.length;i++) {
+            android.widget.RadioButton item = new android.widget.RadioButton(this);
+            item.setId(View.generateViewId());
+            item.setText(MODES[i]);
+            item.setTextColor(TEXT);
+            item.setMinHeight(dp(46));
+            item.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            modes.addView(item);
+            choices[i] = item;
+        }
+        modes.check(choices[choice(this,"theme")].getId());
+        options.addView(modes);
+        TextView colorLabel = text("",14,MUTED,true);
+        colorLabel.setPadding(0,dp(12),0,dp(6));
+        options.addView(colorLabel);
+        LinearLayout swatches = row();
+        int[] current = {accentIndex};
+        Button[] colors = new Button[COLORS.length];
+        Runnable paint = () -> {
+            colorLabel.setText("Warna aksen · " + COLORS[current[0]]);
+            for (int i=0;i<COLORS.length;i++) {
+                colors[i].setText(i==current[0] ? "✓" : "");
+                colors[i].setSelected(i==current[0]);
+            }
+        };
+        for (int i=0;i<COLORS.length;i++) {
+            final int index = i;
+            Button b = icon("",COLORS[i]);
+            b.setBackground(ripple(rounded(ACCENTS[i],24)));
+            b.setTextColor(Color.WHITE);
+            b.setOnClickListener(v -> { current[0]=index; paint.run(); });
+            colors[i] = b;
+            if (i>0) swatches.addView(new View(this),weighted(1));
+            swatches.addView(b);
+        }
+        paint.run();
+        options.addView(swatches);
+        CheckBox hint = new CheckBox(this);
+        hint.setText("Penanda saat scroll di tepi kanan");
+        hint.setMinHeight(dp(56));
+        hint.setTextColor(TEXT);
+        hint.setButtonTintList(ColorStateList.valueOf(ACCENT));
+        hint.setChecked(getSharedPreferences("options",MODE_PRIVATE).getBoolean("scrollHint",true));
+        options.addView(hint);
+        options.addView(text("Tema berlaku untuk Muse Manager. Tampilan situs diatur oleh situsnya.",13,MUTED,false));
+        new AlertDialog.Builder(this).setTitle("Tampilan").setView(scroll)
+                .setNegativeButton("Batal",null)
+                .setPositiveButton("Simpan",(d,w) -> {
+                    int mode = modes.indexOfChild(modes.findViewById(modes.getCheckedRadioButtonId()));
+                    if (mode < 0) return;
+                    boolean refresh = mode != choice(this,"theme") || current[0] != accentIndex;
+                    if (refresh) for (MediaStoreSink sink : history) {
+                        if (!sink.task.finished) {
+                            toast("Tunggu unduhan selesai sebelum mengganti tema."); return;
+                        }
+                    }
+                    getSharedPreferences("options",MODE_PRIVATE).edit().putInt("theme",mode)
+                            .putInt("accent",current[0]).putBoolean("scrollHint",hint.isChecked()).apply();
+                    if (refresh) recreate();
+                }).show();
+    }
+
     private void appMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 11, 0, "Tampilan");
         menu.getMenu().add(0, 6, 0, "Agent Hub").setEnabled(!accounts.isEmpty());
         menu.getMenu().add(0, 7, 0, "Proxy Manager").setEnabled(!accounts.isEmpty());
         menu.getMenu().add(0, 8, 0, "Broadcast").setEnabled(!accounts.isEmpty());
@@ -941,6 +1040,7 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 5, 4, "Konek Muse").setEnabled(!accounts.isEmpty());
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
+                case 11: appearance(); break;
                 case 6: agentHub(); break;
                 case 7: proxyManager(); break;
                 case 8: chooseGroup(); break;
@@ -1317,14 +1417,14 @@ public class MainActivity extends Activity {
                 + "Nyalakan opsi ini untuk selalu memakai proxy akun.",
                 12, MUTED, false));
         CheckBox kbLock = new CheckBox(this);
-        kbLock.setText("Kunci keyboard (tidak pernah muncul di akun ini)");
+        kbLock.setText("Kunci keyboard layar");
         kbLock.setTextColor(TEXT);
         kbLock.setTextSize(15);
         kbLock.setChecked(a.keyboardLocked);
         kbLock.setMinHeight(dp(48));
         options.addView(kbLock);
-        options.addView(text("Buat baca-baca/klik-klik tanpa keyboard nongol nutupin "
-                + "layar. Bisa juga diganti dari tombol ⌨ pas akun dibuka.",
+        options.addView(text("Ketuk dan gulir tanpa membuka keyboard "
+                + "layar. Bisa diubah lewat menu ⋮ saat membuka akun.",
                 12, MUTED, false));
 
         // --- seksi privasi / tes kebocoran (v3.11) ---
@@ -1882,7 +1982,7 @@ public class MainActivity extends Activity {
         root.addView(statusBar);
         queueBar(root,a);
 
-        webView = savedPage == null ? new WebView(this) : savedPage;
+        webView = savedPage == null ? new MuseWebView(this) : (MuseWebView) savedPage;
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1903,19 +2003,25 @@ public class MainActivity extends Activity {
             @Override public void onCursorLongClick(float x, float y) {
                 dispatchWebClick(x, y, true);
             }
-            @Override public void onScrollBy(float dy) {
-                if (webView != null) webView.scrollBy(0, Math.round(-dy));
+            @Override public void onScrollBy(float x, float y, float dy) {
+                if (mouseMode && routeReady && foreground && !gate.locked() && activeAccount == a && webView != null)
+                    webView.scrollAt(x,y,dy);
             }
             @Override public void onZoomBy(float factor) {
                 if (webView != null) webView.zoomBy(factor);
             }
         });
+        mouseOverlay.setScrollHint(getSharedPreferences("options",MODE_PRIVATE)
+                .getBoolean("scrollHint",true),ACCENT);
         mouseOverlay.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         webWrap.addView(mouseOverlay);
         root.addView(webWrap);
-        installKeyboardDiscipline(a);
+        webView.setOnTouchListener((v,e) -> {
+            if (v == webView && e.getActionMasked() == MotionEvent.ACTION_DOWN) cancelKeyboardRequest();
+            return false;
+        });
         applyInsets(root, 0, 0);
         setContentView(root);
 
@@ -1941,15 +2047,14 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
         s.setSupportZoom(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
         // Mode desktop per akun (v3.3); UA default disimpan buat balik mobile.
         if (defaultUserAgent == null) defaultUserAgent = s.getUserAgentString();
-        s.setUserAgentString(a.desktopMode ? DESKTOP_UA : defaultUserAgent);
+        webView.layoutMode(a.desktopMode, defaultUserAgent, DESKTOP_UA);
+        webView.lockKeyboard(a.keyboardLocked);
         // Latency v3.2: cache default (pakai cache HTTP), gambar langsung
         // dimuat, safe browsing tetap nyala, render hardware.
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
@@ -1959,7 +2064,6 @@ public class MainActivity extends Activity {
             s.setSafeBrowsingEnabled(true);
         }
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        webView.setInitialScale(0); // 0 = skala default WebView
         // Media (video hasil generate) boleh autoplay seperti sebelumnya.
         s.setMediaPlaybackRequiresUserGesture(false);
         // GPS selalu mati (v3.11): lokasi asli tidak boleh bocor ke halaman.
@@ -2068,16 +2172,9 @@ public class MainActivity extends Activity {
                     setStatus(statusPrefix(a) + " • " + (url == null ? "" : Uri.parse(url).getHost()) + (hint
                             ? " • Tip: Mode desktop buat tombol upload/edit" : ""));
                 }
-                // Halaman tanpa meta viewport dirender selebar desktop lalu
-                // dikecilkan paksa (susah diedit). Suntik viewport mobile
-                // HANYA bila halaman belum punya; tanpa JS bridge.
-                view.evaluateJavascript(keyboardGuardJs(a.keyboardLocked), null);
+                view.evaluateJavascript(KeyboardGuard.guardJs(a.keyboardLocked), null);
                 injectLeakGuard(view, a);
-                view.evaluateJavascript(
-                        "(function(){if(!document.querySelector('meta[name=viewport]')){"
-                        + "var m=document.createElement('meta');m.name='viewport';"
-                        + "m.content='width=device-width, initial-scale=1';"
-                        + "document.head.appendChild(m);}})()", null);
+                if (UploadFinder.isMuseUrl(url)) view.evaluateJavascript(MuseWebView.viewport(a.desktopMode),null);
             }
 
             @Override
@@ -2118,8 +2215,9 @@ public class MainActivity extends Activity {
     }
 
     private String statusPrefix(Account a) {
-        return a.hasProxy() ? "Proxy " + a.proxyType.toUpperCase(java.util.Locale.ROOT)
+        String route = a.hasProxy() ? "Proxy " + a.proxyType.toUpperCase(java.util.Locale.ROOT)
                 : "Tanpa proxy";
+        return (a.desktopMode ? "Desktop" : "Seluler") + " · " + route;
     }
 
     private void prepareRoute(Account a, WebView opened, String destination) {
@@ -2142,7 +2240,7 @@ public class MainActivity extends Activity {
                 opened.getSettings().setBlockNetworkLoads(false);
                 opened.onResume();
                 pageReady = true;
-                setStatus("Halaman dilanjutkan · Koneksi langsung");
+                setStatus(statusPrefix(a) + " · Halaman dilanjutkan");
             } else opened.loadUrl(destination);
         };
         if (!a.hasProxy()) {
@@ -2294,12 +2392,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Cara lama (v3.5): cari input/tombol upload di DOM lalu klik lewat
-     * evaluateJavascript; klik input memicu onShowFileChooser. Tetap
-     * disediakan di menu ⋮ dan buat file >60MB.
-     */
-    private void triggerUploadLegacy(Account a) {
+    /** Cadangan untuk berkas besar melalui pemilih halaman Muse. */
+    private void openPagePicker(Account a) {
         if (!routeReady || webView == null || activeAccount != a) {
             toast("Buka akunnya dulu baru upload");
             return;
@@ -2408,11 +2502,11 @@ public class MainActivity extends Activity {
                     if (!request.current() || gate.locked()) return;
                     if (oversized) {
                         toast("Lebih dari 60 MB. Pilih ulang lewat pemilih halaman.");
-                        triggerUploadLegacy(request.account);
+                        openPagePicker(request.account);
                     } else if (delivered) {
                         setStatus(statusPrefix(request.account) + " · File diserahkan ke halaman.");
                     } else {
-                        toast("File belum diserahkan. Coba lagi saat halaman siap atau gunakan cara lama.");
+                        toast("File belum diserahkan. Buka percakapan lalu coba lagi saat halaman siap.");
                     }
                 });
             }
@@ -2423,167 +2517,50 @@ public class MainActivity extends Activity {
         return evaluate(request.owner, request.generation, js, request);
     }
 
-    // ---------------------------------------------------------------- keyboard + mouse (v3.7, keyboard diperbaiki v3.8)
+    // Input biasa ditangani WebView. Hanya perintah eksplisit yang meminta IME.
+    private void cancelKeyboardRequest() { keyboardRequest++; }
 
-    private void hideKeyboard() {
-        try {
-            InputMethodManager imm = (InputMethodManager)
-                    getSystemService(Context.INPUT_METHOD_SERVICE);
-            View focus = getCurrentFocus();
-            if (imm != null && focus != null) {
-                imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
-            }
-        } catch (Exception ignored) {}
-    }
-
-    /**
-     * JS penjaga keyboard (v3.8, logika di KeyboardGuard): hanya
-     * menahan autofocus halaman di 2 detik pertama sebelum ada gestur
-     * pengguna. Setelah pengguna tap di mana pun, fokus kolom ketik
-     * tidak pernah di-blur lagi — v3.7 terlalu agresif sampai keyboard
-     * tidak pernah muncul (kolom chat SPA/contenteditable ikut kena).
-     */
-    private String keyboardGuardJs(boolean locked) {
-        return KeyboardGuard.guardJs(locked);
-    }
-
-    /** Keyboard sedang tampil? Best-effort; API <30 anggap tampil. */
-    private boolean isKeyboardVisible() {
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.view.WindowInsets insets =
-                        getWindow().getDecorView().getRootWindowInsets();
-                if (insets != null) {
-                    return insets.isVisible(
-                            android.view.WindowInsets.Type.ime());
-                }
-            }
-        } catch (Exception ignored) {}
-        return true;
-    }
-
-    /** Minta IME tampil di WebView, dicoba dua kali (fokus halaman
-     *  kadang baru beres sesaat setelah tap/klik kursor). */
-    private void showKeyboardSoon() {
-        if (webView == null) return;
-        webView.requestFocus();
-        Runnable show = () -> {
-            if (webView == null) return;
-            try {
-                InputMethodManager imm = (InputMethodManager)
-                        getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.showSoftInput(webView,
-                            InputMethodManager.SHOW_IMPLICIT);
-                }
-            } catch (Exception ignored) {}
-        };
-        webView.postDelayed(show, 200);
-        webView.postDelayed(show, 500);
-    }
-
-    /**
-     * Paksa tampilkan keyboard (tekan lama ⌨ / menu ⋮): buka kunci
-     * bila terkunci, fokuskan kolom ketik terakhir/pertama lewat JS,
-     * lalu minta IME tampil. Jalan keluar kalau keyboard bandel.
-     */
     private void forceShowKeyboard(Account a) {
+        MuseWebView owner = webView;
+        if (owner == null || activeAccount != a || !routeReady || gate.locked() || !foreground) return;
         if (a.keyboardLocked) {
             a.keyboardLocked = false;
-            if (!saveAccounts()) return;
-            toast("⌨ Kunci keyboard dibuka");
+            if (!saveAccounts()) { a.keyboardLocked = true; return; }
+            owner.lockKeyboard(false);
+            toast("Kunci keyboard dibuka.");
         }
-        if (webView == null) return;
-        webView.evaluateJavascript(keyboardGuardJs(false), null);
-        webView.evaluateJavascript(KeyboardGuard.forceFocusJs(), value -> {
-            if (value == null || !value.contains("ok")) {
-                toast("⌨ Kolom ketik tidak ketemu di halaman ini");
+        int ticket = ++keyboardRequest, generation = pageGeneration;
+        owner.requestFocus();
+        owner.evaluateJavascript(KeyboardGuard.guardJs(false) + ";" + KeyboardGuard.forceFocusJs(), value -> {
+            if (owner != webView || activeAccount != a || gate.locked() || !foreground
+                    || !KeyboardGuard.current(ticket,keyboardRequest,generation,pageGeneration,a.keyboardLocked))
+                return;
+            if (!"ok".equals(BlobDownloader.unquoteJsResult(value))) {
+                toast("Ketuk kolom teks yang ingin diisi."); return;
             }
-        });
-        showKeyboardSoon();
-    }
-
-    /**
-     * Sisi native keyboard (v3.8, permisif): tap di luar kolom ketik
-     * hanya menutup IME bila keyboard memang tampil dan tidak ada
-     * fokus editable yang baru (<1 detik). TIDAK ada clearFocus/blur
-     * lagi — itu yang di v3.7 melawan fokus halaman sampai keyboard
-     * tidak pernah muncul. Kunci nyala = tiap sentuhan menutup IME.
-     */
-    private void installKeyboardDiscipline(Account a) {
-        webView.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                touchDownX = e.getX();
-                touchDownY = e.getY();
-                touchDownMs = System.currentTimeMillis();
-                // WebView harus pegang fokus native supaya tap kolom
-                // ketik bisa memunculkan IME.
-                v.requestFocus();
-                if (a.keyboardLocked) hideKeyboard();
-            } else if (e.getActionMasked() == MotionEvent.ACTION_UP
-                    && activeAccount == a && webView != null) {
-                long dur = System.currentTimeMillis() - touchDownMs;
-                float dist = VirtualMouse.distance(
-                        touchDownX, touchDownY, e.getX(), e.getY());
-                if (VirtualMouse.classify(dur, dist)
-                        == VirtualMouse.Gesture.TAP) {
-                    if (a.keyboardLocked) {
-                        hideKeyboard();
-                        webView.evaluateJavascript(
-                                "if(document.activeElement)"
-                                + "document.activeElement.blur();", null);
-                    } else {
-                        webView.evaluateJavascript(
-                                KeyboardGuard.tapProbeJs(
-                                        e.getX(), e.getY(),
-                                        v.getWidth(), v.getHeight()),
-                                value -> {
-                                    boolean editable = value != null
-                                            && value.contains("editable");
-                                    boolean recent = value != null
-                                            && value.contains("recent");
-                                    long sinceFocus = recent
-                                            ? 0 : Long.MAX_VALUE;
-                                    if (KeyboardGuard
-                                            .shouldHideOnTapOutside(
-                                                    false, editable,
-                                                    isKeyboardVisible(),
-                                                    sinceFocus)) {
-                                        hideKeyboard();
-                                    }
-                                });
-                    }
-                }
-            }
-            return false; // sentuhan tetap diteruskan ke WebView
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null && owner.hasFocus()) imm.showSoftInput(owner,InputMethodManager.SHOW_IMPLICIT);
         });
     }
 
     private void toggleKeyboardLock(Account a) {
+        if (webView == null || activeAccount != a || gate.locked()) return;
+        cancelKeyboardRequest();
         a.keyboardLocked = !a.keyboardLocked;
-        if (!saveAccounts()) return;
-        if (webView != null) {
-            webView.evaluateJavascript(keyboardGuardJs(a.keyboardLocked), null);
-        }
-        if (a.keyboardLocked) {
-            hideKeyboard();
-            if (webView != null) webView.evaluateJavascript(
-                    "if(document.activeElement)"
-                    + "document.activeElement.blur();", null);
-            toast("⌨ Keyboard dikunci: tidak akan muncul di akun ini "
-                    + "(tekan lama ⌨ buat memaksa tampil)");
-        } else {
-            toast("⌨ Kunci keyboard mati: tap kolom ketik buat ngetik");
-        }
+        if (!saveAccounts()) { a.keyboardLocked = !a.keyboardLocked; return; }
+        webView.lockKeyboard(a.keyboardLocked);
+        webView.evaluateJavascript(KeyboardGuard.guardJs(a.keyboardLocked), null);
+        toast(a.keyboardLocked ? "Keyboard dikunci. Pilih Tampilkan keyboard untuk membukanya."
+                : "Kunci keyboard mati. Ketuk kolom teks untuk mengetik.");
     }
 
     private void toggleMouseMode(Account a) {
+        cancelKeyboardRequest();
         mouseMode = !mouseMode;
         if (mouseOverlay != null) mouseOverlay.setMouseEnabled(mouseMode);
         if (mouseMode) {
-            hideKeyboard();
             toast("🖱 Mode mouse nyala: geser jari = gerak kursor, tap = klik, "
-                    + "tahan = klik kanan, strip kanan/dua jari = scroll, "
+                    + "tahan = klik kanan, tepi kanan/dua jari = scroll di kursor, "
                     + "cubit = zoom");
             mouseHintShown = true;
         } else {
@@ -2591,46 +2568,24 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Klik sintetis di posisi kursor: DOWN/UP langsung ke WebView.
-     * Long click menahan DOWN ~650ms supaya menu konteks halaman muncul.
-     * Klik kursor di kolom ketik membuka keyboard (v3.8): WebView
-     * diminta fokus native dulu, lalu titik kursor diprobe; bila
-     * editable dan tidak dikunci, IME diminta tampil eksplisit —
-     * sentuhan sintetis saja kadang tidak cukup buat WebView.
-     */
+    /** Satu pasang sentuhan, tanpa perintah tambahan untuk buka atau tutup keyboard. */
     private void dispatchWebClick(float x, float y, boolean longClick) {
-        if (webView == null) return;
-        webView.requestFocus();
+        MuseWebView owner = webView;
+        if (owner == null || !mouseMode || gate.locked() || !routeReady || !foreground) return;
+        int generation = pageGeneration;
+        owner.requestFocus();
         long now = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(now, now,
-                MotionEvent.ACTION_DOWN, x, y, 0);
-        webView.dispatchTouchEvent(down);
-        down.recycle();
-        Runnable sendUp = () -> {
-            if (webView == null) return;
-            MotionEvent up = MotionEvent.obtain(now, SystemClock.uptimeMillis(),
-                    MotionEvent.ACTION_UP, x, y, 0);
-            webView.dispatchTouchEvent(up);
-            up.recycle();
+        MotionEvent down = MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0);
+        try { owner.dispatchTouchEvent(down); } finally { down.recycle(); }
+        Runnable release = () -> {
+            if (webView != owner) return;
+            boolean cancel = generation != pageGeneration || !mouseMode || gate.locked() || !foreground;
+            MotionEvent end = MotionEvent.obtain(now,SystemClock.uptimeMillis(),
+                    cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP,x,y,0);
+            try { owner.dispatchTouchEvent(end); } finally { end.recycle(); }
         };
-        if (longClick) {
-            new Handler(Looper.getMainLooper()).postDelayed(sendUp, 650);
-        } else {
-            sendUp.run();
-            final Account a = activeAccount;
-            if (a != null && !a.keyboardLocked) {
-                webView.evaluateJavascript(
-                        KeyboardGuard.tapProbeJs(x, y,
-                                webView.getWidth(), webView.getHeight()),
-                        value -> {
-                            if (value != null
-                                    && value.contains("editable")) {
-                                showKeyboardSoon();
-                            }
-                        });
-            }
-        }
+        if (longClick) owner.postDelayed(release,650);
+        else release.run();
     }
 
     /** Menu ⋮ di toolbar WebView: ganti Mode desktop tanpa keluar akun. */
@@ -2643,7 +2598,6 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 11, 0, "Cek IP");
         menu.getMenu().add(0, 12, 0, "Beranda Muse");
         menu.getMenu().add(0, 4, 0, "Upload file");
-        menu.getMenu().add(0, 5, 0, "⬆ Upload file (cara lama)");
         menu.getMenu().add(0, 1, 1, a.desktopMode
                 ? "Mode desktop: Nyala (tap buat matikan)"
                 : "Mode desktop: Mati (tap buat nyalakan)");
@@ -2675,19 +2629,16 @@ public class MainActivity extends Activity {
                 case 4:
                     triggerUpload(a);
                     return true;
-                case 5:
-                    triggerUploadLegacy(a);
-                    return true;
                 case 1:
+                    if (webView == null || activeAccount != a || !routeReady || gate.locked()) return true;
                     a.desktopMode = !a.desktopMode;
-                    if (!saveAccounts()) return true;
-                    if (routeReady && webView != null) {
-                        webView.getSettings().setUserAgentString(
-                                a.desktopMode ? DESKTOP_UA : defaultUserAgent);
-                        toast(a.desktopMode ? "Mode desktop nyala, memuat ulang…"
-                                : "Mode mobile, memuat ulang…");
-                        webView.reload();
-                    }
+                    if (!saveAccounts()) { a.desktopMode = !a.desktopMode; return true; }
+                    cancelKeyboardRequest();
+                    pageGeneration++;
+                    pageReady = false;
+                    webView.layoutMode(a.desktopMode,defaultUserAgent,DESKTOP_UA);
+                    setStatus(statusPrefix(a) + " · Memuat ulang…");
+                    webView.reload();
                     return true;
                 case 6:
                     toggleMouseMode(a);
@@ -3384,6 +3335,7 @@ public class MainActivity extends Activity {
     }
 
     private void destroyWebView() {
+        cancelKeyboardRequest();
         capture.cancel(null);
         capture.accessed = false;
         callMode = false;
@@ -3491,8 +3443,14 @@ public class MainActivity extends Activity {
         return header;
     }
 
+    private int tint(int base,float portion) {
+        return Color.rgb(Math.round(Color.red(base)*(1-portion)+Color.red(ACCENT)*portion),
+                Math.round(Color.green(base)*(1-portion)+Color.green(ACCENT)*portion),
+                Math.round(Color.blue(base)*(1-portion)+Color.blue(ACCENT)*portion));
+    }
+
     private Drawable ripple(Drawable background) {
-        return new RippleDrawable(ColorStateList.valueOf(0x241C5CCB), background, null);
+        return new RippleDrawable(ColorStateList.valueOf((ACCENT & 0x00FFFFFF) | 0x24000000), background, null);
     }
 
     private Button button(String s) {
@@ -3517,12 +3475,12 @@ public class MainActivity extends Activity {
     private Button primary(String s) {
         Button b = button(s);
         b.setTextColor(Color.WHITE);
-        GradientDrawable blue = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF0967D8, 0xFF444ADE});
-        blue.setCornerRadius(dp(28));
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                BUTTON_COLORS[accentIndex]);
+        fill.setCornerRadius(dp(28));
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
         states.addState(new int[]{-android.R.attr.state_enabled}, rounded(0xFF788699, 28));
-        states.addState(new int[]{}, ripple(blue));
+        states.addState(new int[]{}, ripple(fill));
         b.setBackground(states);
         return b;
     }

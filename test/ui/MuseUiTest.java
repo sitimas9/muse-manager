@@ -759,4 +759,181 @@ public class MuseUiTest {
         assertEquals(0,pages.size());
         views[1].destroy();
     }
+
+    private void action(String menuName,int id) {
+        tap(menuName);
+        PopupMenu menu = ShadowPopupMenu.getLatestPopupMenu();
+        android.view.MenuItem item=menu.getMenu().findItem(id);
+        assertNotNull(item);
+        assertTrue(shadowOf(menu).getOnMenuItemClickListener().onMenuItemClick(item));
+        menu.dismiss();
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private MuseWebView openPage() {
+        createAccount("Studio");
+        tap("Buka Muse");
+        get("Menu halaman");
+        MuseWebView view = org.robolectric.util.ReflectionHelpers.getField(app,"webView");
+        org.robolectric.util.ReflectionHelpers.setField(app,"routeReady",true);
+        view.loadUrl("https://muse.ai/chat");
+        return view;
+    }
+
+    @Test public void oneUploadActionUsesDirectPicker() {
+        openPage();
+        tap("Menu halaman");
+        PopupMenu popup = ShadowPopupMenu.getLatestPopupMenu();
+        android.view.Menu menu = popup.getMenu();
+        int matches = 0;
+        for (int n=0;n<menu.size();n++) {
+            String label = menu.getItem(n).getTitle().toString();
+            assertFalse(label.contains("cara lama"));
+            if (label.contains("Upload")) matches++;
+        }
+        assertEquals(1,matches);
+        assertTrue(shadowOf(popup).getOnMenuItemClickListener().onMenuItemClick(menu.findItem(4)));
+        popup.dismiss();
+        android.content.Intent intent = shadowOf(app).getNextStartedActivityForResult().intent;
+        assertEquals(android.content.Intent.ACTION_CHOOSER,intent.getAction());
+        tap("Kembali ke daftar akun");
+    }
+
+    @Test public void wideLayoutRevertsWithoutChangingProfile() {
+        MuseWebView view = openPage();
+        String mobile = view.getSettings().getUserAgentString();
+        String profile = store.load().get(0).profileName();
+        assertFalse(view.getSettings().getUseWideViewPort());
+        action("Menu halaman",1);
+        assertTrue(view.getSettings().getUseWideViewPort());
+        assertTrue(view.getSettings().getLoadWithOverviewMode());
+        assertTrue(view.getSettings().getUserAgentString().contains("X11"));
+        assertTrue(store.load().get(0).desktopMode);
+        assertTrue(MuseWebView.viewport(true).contains("width=1280"));
+        assertFalse(MuseWebView.viewport(true).contains("width=device-width"));
+        action("Menu halaman",1);
+        assertFalse(view.getSettings().getUseWideViewPort());
+        assertFalse(view.getSettings().getLoadWithOverviewMode());
+        assertEquals(mobile,view.getSettings().getUserAgentString());
+        assertFalse(store.load().get(0).desktopMode);
+        assertEquals(profile,store.load().get(0).profileName());
+        assertTrue(MuseWebView.viewport(false).contains("width=device-width"));
+        tap("Kembali ke daftar akun");
+    }
+
+    @Test public void keyboardLockAndMouseAreIndependent() {
+        MuseWebView view = openPage();
+        for (boolean lock : new boolean[]{true,false,true,false}) {
+            action("Menu halaman",7);
+            assertEquals(lock,view.keyboardLocked());
+            if (lock) {
+                assertNull(view.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
+                assertFalse(view.onCheckIsTextEditor());
+            }
+            for (boolean mouse : new boolean[]{true,false}) {
+                action("Menu halaman",6);
+                assertEquals(mouse,(boolean)org.robolectric.util.ReflectionHelpers.getField(app,"mouseMode"));
+                assertEquals(lock,view.keyboardLocked());
+                assertEquals(lock,store.load().get(0).keyboardLocked);
+            }
+        }
+        tap("Kembali ke daftar akun");
+    }
+
+    private static void finger(MouseOverlay overlay, int action,float x,float y) {
+        android.view.MotionEvent event=android.view.MotionEvent.obtain(100,120,action,x,y,0);
+        try { assertTrue(overlay.onTouchEvent(event)); } finally { event.recycle(); }
+    }
+
+    @Test public void stripSendsWheelToCursorWithoutClick() {
+        MuseWebView page = openPage();
+        action("Menu halaman",6);
+        MouseOverlay mouse=org.robolectric.util.ReflectionHelpers.getField(app,"mouseOverlay");
+        float edge = mouse.getWidth()-3;
+        assertTrue("overlay width "+edge,edge>100);
+        assertTrue("overlay height "+mouse.getHeight(),mouse.getHeight()>500);
+        // Robolectric's WebView provider skips setFrame. Supply the same bounds
+        // as its MATCH_PARENT sibling, then verify before dispatching a gesture.
+        if (page.getWidth()==0 || page.getHeight()==0) {
+            page.setLeft(0);
+            page.setTop(0);
+            page.setRight(mouse.getWidth());
+            page.setBottom(mouse.getHeight());
+        }
+        assertEquals(mouse.getWidth(),page.getWidth());
+        assertEquals(mouse.getHeight(),page.getHeight());
+        for (String flag : new String[]{"routeReady","mouseMode","foreground"})
+            assertTrue(flag,(boolean)org.robolectric.util.ReflectionHelpers.getField(app,flag));
+        final java.util.List<Float> events = new java.util.ArrayList<>();
+        page.setOnGenericMotionListener((v,e) -> {
+            assertEquals(android.view.MotionEvent.ACTION_SCROLL,e.getActionMasked());
+            assertEquals(android.view.InputDevice.SOURCE_MOUSE,e.getSource());
+            assertTrue(e.getX()>0 && e.getX()<edge-20);
+            assertTrue(e.getY()>0 && e.getY()<page.getHeight());
+            events.add(e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL));
+            return true;
+        });
+        page.setOnTouchListener((v,e) -> { throw new AssertionError("Klik dari strip"); });
+        mouse.setScrollHint(false,0);
+        finger(mouse,0,edge,420);
+        assertTrue("touch starts inside strip",(boolean)org.robolectric.util.ReflectionHelpers.getField(mouse,"scrolling"));
+        finger(mouse,2,edge,360);
+        finger(mouse,2,edge,390);
+        finger(mouse,1,edge,390);
+        String js = shadowOf((android.webkit.WebView)page).getLastEvaluatedJavascript();
+        assertEquals("native wheel listener, fallback called " + (js!=null && js.contains("wheel"))
+                + " page enabled " + page.isEnabled(),2,events.size());
+        assertTrue(events.get(0)<0 && events.get(1)>0);
+        tap("Kembali ke daftar akun");
+    }
+
+    @Test public void displayPreferencesCancelAndSave() {
+        action("Menu aplikasi",11);
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        View panel=dialog.getWindow().getDecorView();
+        assertTrue(((CompoundButton)find(panel,"Ikuti sistem")).isChecked());
+        find(panel,"Gelap").performClick();
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        SharedPreferences opts=app.getSharedPreferences("options",0);
+        assertEquals(0,opts.getInt("theme",0));
+        action("Menu aplikasi",11);
+        dialog=ShadowAlertDialog.getLatestAlertDialog();
+        panel=dialog.getWindow().getDecorView();
+        find(panel,"Hitam AMOLED").performClick();
+        find(panel,"Ungu").performClick();
+        find(panel,"Penanda saat scroll di tepi kanan").performClick();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(3,opts.getInt("theme",0));
+        assertEquals(2,opts.getInt("accent",0));
+        assertFalse(opts.getBoolean("scrollHint",true));
+    }
+
+    @Test public void explicitThemeOverridesSystem() throws Exception {
+        for (int mode : new int[]{3,1,2}) {
+            app.getSharedPreferences("options",0).edit().putInt("theme",mode).putInt("accent",2).commit();
+            org.robolectric.android.controller.ActivityController<TestActivity> controller =
+                    Robolectric.buildActivity(TestActivity.class).setup();
+            TestActivity copy = controller.get();
+            assertEquals(mode!=1,(boolean)org.robolectric.util.ReflectionHelpers.getField(copy,"dark"));
+            if (mode==3) assertEquals(0xFF000000,(int)org.robolectric.util.ReflectionHelpers.getField(copy,"BG"));
+            assertEquals(mode==1 ? 0xFF7136BE : 0xFFCBADFF,(int)org.robolectric.util.ReflectionHelpers.getField(copy,"ACCENT"));
+            controller.pause().stop().destroy();
+        }
+    }
+
+    @Test public void amoledAccountList() throws Exception {
+        app.getSharedPreferences("options",0).edit().putInt("theme",3).putInt("accent",1).commit();
+        MainActivity first=app;
+        org.robolectric.android.controller.ActivityController<TestActivity> c =
+                Robolectric.buildActivity(TestActivity.class).setup();
+        try {
+            app=c.get();
+            createAccount("Studio");
+            createAccount("Riset");
+            get("Agent Hub");
+            screenshot("amoled");
+        } finally { app=first; c.pause().stop().destroy(); }
+    }
 }

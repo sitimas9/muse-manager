@@ -216,50 +216,20 @@ public class ProxyParserTest {
         Account kb = new Account();
         check(!kb.keyboardLocked, "kunci keyboard default mati");
 
-        // --- penjaga keyboard permisif (v3.8) ---
-        check(UpdateChecker.compareVersions("3.8", "3.7") > 0, "3.8 > 3.7");
-        // Blur hanya autofocus awal sebelum gestur, atau kunci nyala.
-        check(KeyboardGuard.shouldBlurFocus(false, 500, false),
-                "autofocus 0,5dtk tanpa gestur di-blur");
-        check(KeyboardGuard.shouldBlurFocus(false, 1999, false),
-                "autofocus di bawah 2dtk di-blur");
-        check(!KeyboardGuard.shouldBlurFocus(false, 2000, false),
-                "fokus setelah 2dtk tidak di-blur");
-        check(!KeyboardGuard.shouldBlurFocus(false, 100, true),
-                "setelah gestur pengguna tidak pernah blur");
-        check(!KeyboardGuard.shouldBlurFocus(false, 60000, true),
-                "fokus lama setelah gestur aman");
-        check(KeyboardGuard.shouldBlurFocus(true, 60000, true),
-                "kunci nyala selalu blur");
-        check(!KeyboardGuard.shouldBlurFocus(false, -1, false),
-                "waktu negatif tidak blur");
-        // Tap luar hanya menutup bila IME tampil + fokus tidak baru.
-        check(KeyboardGuard.shouldHideOnTapOutside(false, false, true, 5000),
-                "tap luar + IME tampil + fokus lama = tutup");
-        check(!KeyboardGuard.shouldHideOnTapOutside(false, true, true, 5000),
-                "tap kolom ketik tidak menutup");
-        check(!KeyboardGuard.shouldHideOnTapOutside(false, false, false, 5000),
-                "IME tidak tampil tidak usah tutup");
-        check(!KeyboardGuard.shouldHideOnTapOutside(false, false, true, 500),
-                "fokus editable baru <1dtk tidak diganggu");
-        check(KeyboardGuard.shouldHideOnTapOutside(false, false, true, -1),
-                "belum pernah fokus editable boleh tutup");
-        check(KeyboardGuard.shouldHideOnTapOutside(true, true, false, 0),
-                "kunci nyala selalu tutup");
-        // Selector luas + JS penjaga/paksa/probe.
-        check(KeyboardGuard.EDITABLE_SELECTOR.contains("[role=textbox]"),
-                "selector mencakup role=textbox");
-        check(KeyboardGuard.EDITABLE_SELECTOR.contains("[contenteditable]"),
-                "selector mencakup contenteditable");
-        check(KeyboardGuard.guardJs(false).contains("__mmGestured"),
-                "JS penjaga catat gestur");
-        check(KeyboardGuard.guardJs(true).contains("__mmKbLock=true"),
-                "JS penjaga flag kunci");
-        check(KeyboardGuard.forceFocusJs().contains("return 'ok'"),
-                "JS paksa fokus balik ok");
-        check(KeyboardGuard.tapProbeJs(10, 20, 400, 800)
-                        .contains("elementFromPoint"),
-                "JS probe titik tap");
+        // Kunci ada di Android. Skrip mendampingi inputmode tanpa mengacaukan fokus.
+        check(KeyboardGuard.current(1,1,2,2,false),"permintaan aktif");
+        check(!KeyboardGuard.current(1,2,2,2,false),"batal setelah mode mouse berubah");
+        check(!KeyboardGuard.current(1,1,2,3,false),"batal setelah navigasi");
+        check(!KeyboardGuard.current(1,1,2,2,true),"batal setelah keyboard dikunci");
+        String lock = KeyboardGuard.guardJs(true);
+        check(!lock.contains(".blur(") && !lock.contains("setTimeout"),"tidak mengedipkan editor");
+        check(lock.contains("locked=true") && lock.contains("setAttribute('inputmode','none')"),"batasi keyboard layar");
+        check(KeyboardGuard.guardJs(false).contains("locked=false"),"buka kunci");
+        check(lock.contains("removeAttribute('inputmode')"),"pulihkan atribut semula");
+        check(lock.contains("[contenteditable]") && lock.contains("[role=textbox]"),"editor chat");
+        check(KeyboardGuard.forceFocusJs().contains("k.locked"),"hormati kunci");
+        check(KeyboardGuard.forceFocusJs().contains("document.activeElement===el"),"verifikasi fokus");
+        check(KeyboardGuard.forceFocusJs().contains("!e.disabled&&!e.readOnly"),"lewati kolom pasif");
 
         // --- download blob/data (v3.9) ---
         check(UpdateChecker.compareVersions("3.9", "3.8") > 0, "3.9 > 3.8");

@@ -26,7 +26,7 @@ public class MouseOverlay extends View {
         void onCursorClick(float x, float y);
         void onCursorLongClick(float x, float y);
         /** dy positif = konten digeser ke bawah (scroll ke atas). */
-        void onScrollBy(float dy);
+        void onScrollBy(float x, float y, float dy);
         void onZoomBy(float factor);
     }
 
@@ -38,7 +38,7 @@ public class MouseOverlay extends View {
 
     private float cursorX = -1f, cursorY = -1f;
     private boolean cursorVisible = true;
-    private long lastMoveMs;
+    private boolean showScrollHint = true;
 
     // Keadaan gestur satu jari.
     private float downX, downY, lastX, lastY, maxDist;
@@ -69,7 +69,7 @@ public class MouseOverlay extends View {
         stroke.setColor(Color.BLACK);
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(dp(1.5f));
-        stripPaint.setColor(Color.argb(40, 212, 175, 55)); // emas transparan
+        stripPaint.setColor(Color.argb(155, 117, 166, 249));
         stripPaint.setStyle(Paint.Style.FILL);
         setVisibility(GONE);
     }
@@ -78,10 +78,25 @@ public class MouseOverlay extends View {
         return v * getResources().getDisplayMetrics().density;
     }
 
+    public void setScrollHint(boolean show, int color) {
+        showScrollHint = show;
+        stripPaint.setColor((color & 0x00FFFFFF) | 0xBC000000);
+        invalidate();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        handler.removeCallbacks(hideCursor);
+        handler.removeCallbacks(fireLongPress);
+        scrolling = twoFinger = false;
+        super.onDetachedFromWindow();
+    }
+
     public void setMouseEnabled(boolean enabled) {
+        scrolling = twoFinger = false;
+        handler.removeCallbacks(fireLongPress);
         setVisibility(enabled ? VISIBLE : GONE);
         if (enabled) {
-            if (cursorX < 0) { // mulai di tengah layar
+            if (cursorX < 0 && getWidth() > 0) { // mulai di tengah layar
                 cursorX = getWidth() / 2f;
                 cursorY = getHeight() / 2f;
             }
@@ -94,7 +109,6 @@ public class MouseOverlay extends View {
 
     private void showCursor() {
         cursorVisible = true;
-        lastMoveMs = System.currentTimeMillis();
         handler.removeCallbacks(hideCursor);
         handler.postDelayed(hideCursor, VirtualMouse.CURSOR_IDLE_MS);
         invalidate();
@@ -115,9 +129,10 @@ public class MouseOverlay extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        // Strip scroll tepi kanan: petunjuk visual tipis.
-        float strip = dp(VirtualMouse.SCROLL_STRIP_DP);
-        canvas.drawRect(getWidth() - strip, 0, getWidth(), getHeight(), stripPaint);
+        if (showScrollHint && scrolling && !twoFinger) {
+            float x = getWidth() - dp(6), mid = Math.max(dp(25), Math.min(getHeight()-dp(25),lastY));
+            canvas.drawRoundRect(x-dp(2),mid-dp(22),x+dp(2),mid+dp(22),dp(2),dp(2),stripPaint);
+        }
         if (!cursorVisible || cursorX < 0) return;
         // Panah kursor klasik, ujungnya di (cursorX, cursorY).
         float s = dp(11f);
@@ -140,7 +155,7 @@ public class MouseOverlay extends View {
             case MotionEvent.ACTION_DOWN: {
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
-                downMs = System.currentTimeMillis();
+                downMs = e.getEventTime();
                 maxDist = 0f;
                 longFired = false;
                 twoFinger = false;
@@ -157,6 +172,8 @@ public class MouseOverlay extends View {
                 // Jari kedua turun: batalkan klik/long-press, masuk mode
                 // scroll + pinch.
                 twoFinger = true;
+                scrolling = false;
+                invalidate();
                 handler.removeCallbacks(fireLongPress);
                 lastMidY = midY(e);
                 lastSpan = span(e);
@@ -165,7 +182,8 @@ public class MouseOverlay extends View {
             case MotionEvent.ACTION_MOVE: {
                 if (twoFinger && e.getPointerCount() >= 2) {
                     float mid = midY(e);
-                    listener.onScrollBy(mid - lastMidY);
+                    if (Math.abs(span(e) - lastSpan) < dp(3) && mid != lastMidY)
+                        listener.onScrollBy(cursorX,cursorY,mid-lastMidY);
                     lastMidY = mid;
                     float sp = span(e);
                     if (lastSpan > 0 && sp > 0) {
@@ -183,7 +201,7 @@ public class MouseOverlay extends View {
                     handler.removeCallbacks(fireLongPress);
                 }
                 if (scrolling) {
-                    listener.onScrollBy(y - lastY);
+                    if (y != lastY) listener.onScrollBy(cursorX,cursorY,y-lastY);
                 } else if (maxDist > VirtualMouse.TAP_SLOP_PX) {
                     float[] pos = VirtualMouse.moveCursor(
                             cursorX, cursorY, x - lastX, y - lastY,
@@ -207,7 +225,7 @@ public class MouseOverlay extends View {
             }
             case MotionEvent.ACTION_UP: {
                 handler.removeCallbacks(fireLongPress);
-                long dur = System.currentTimeMillis() - downMs;
+                long dur = e.getEventTime() - downMs;
                 if (!twoFinger && !scrolling && !longFired) {
                     VirtualMouse.Gesture g = VirtualMouse.classify(dur, maxDist);
                     if (g == VirtualMouse.Gesture.TAP) {
@@ -225,6 +243,7 @@ public class MouseOverlay extends View {
                 handler.removeCallbacks(fireLongPress);
                 twoFinger = false;
                 scrolling = false;
+                invalidate();
                 return true;
             }
             default:

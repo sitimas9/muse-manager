@@ -1,4 +1,4 @@
-# Muse Manager 3.14 Preview
+# Muse Manager 3.15 Preview
 
 Aplikasi Android untuk membuka [muse.ai](https://muse.ai) lewat WebView. Versi uji ini memakai source v3.11 dan bisa dipasang berdampingan dengan Muse Manager yang sudah ada.
 
@@ -21,6 +21,16 @@ File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 - Aplikasi memeriksa ID paket, kenaikan kode versi, nama versi preview, dukungan Android serta kecocokan sertifikat. Untuk file dari GitHub, ukuran dan SHA-256 juga harus cocok. Kedua jalur dibatasi 32 MiB. Aplikasi memeriksa kembali file sebelum membukanya melalui pemasang Android.
 - Android dapat meminta izin **Instal aplikasi yang tidak dikenal** untuk Muse Manager Uji. Periksa nama aplikasi dan setujui pemasangan. Izin bisa dicabut kembali. Tidak ada pemasangan otomatis saat membuka aplikasi.
 
+## Fitur dan perbaikan 3.15
+
+Jika sudah memakai 3.14 Preview, buka **Info → Cek pembaruan → Unduh**, lalu setujui pemasangan di Android.
+
+- **Tampilan** ada di menu ⋮ di daftar akun. Pilih Ikuti sistem, Terang, Gelap atau Hitam AMOLED. Tersedia empat warna aksen. Simpan draf penting sebelum mengganti tema karena aplikasi akan membuka ulang daftar. Situs yang dibuka mengatur tampilannya sendiri.
+- **Mouse** mengarahkan gerakan gulir ke posisi kursor. Letakkan kursor di panel yang ingin digulir, lalu usap tepi kanan atau gunakan dua jari. Penanda kecil hanya terlihat saat mengusap tepi kanan. Matikan penanda lewat **Tampilan** bila tidak dibutuhkan. Halaman dan sesi komputer jarak jauh masih bisa menangani gerakan secara berbeda.
+- **Mode desktop** memakai lebar 1.280 piksel CSS di halaman Muse dan memuat ulang halaman. Mode seluler mengikuti lebar perangkat. Pengaturan disimpan per akun. Tampilan komputer jarak jauh di dalam Muse bisa memiliki resolusi sendiri.
+- **Kunci keyboard** berlaku per akun. Mengaktifkan mouse tidak mengubah kunci atau memaksa keyboard menutup. Pilih **Tampilkan keyboard** untuk membuka kunci dan fokus ke kolom isian jika tersedia.
+- **Upload file** di menu dan tombol ↑ membuka pemilih yang sama. Berkas dengan total lebih dari 60 MiB perlu dipilih ulang melalui pemilih halaman Muse.
+
 ## Fitur baru 3.14
 
 - **Agent Hub** merangkum jumlah akun, favorit, proxy dan grup. Gunakan ⋮ di kartu → **Grup dan peran** untuk mengelompokkan akun atau memilih grup yang ada. Nama grup dan peran hanya label lokal. Pilih grup di Agent Hub untuk memfilter daftar. **Konek Muse** membuka undangan di akun yang dipilih.
@@ -40,13 +50,13 @@ File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 - **Cadangan terenkripsi** dibuat melalui menu ⋮ dengan kata sandi minimal 12 karakter. Pilih lokasi tepercaya di pemilih dokumen Android. Berkas .mmb mencakup pengaturan dan kredensial proxy. Cookie, sesi login, riwayat IP dan unduhan tidak ikut. Simpan kata sandi sendiri. Tidak tersedia pemulihan kata sandi.
 - **Pulihkan cadangan** akan meminta konfirmasi jumlah akun. Kombinasi nama akun, jenis proxy, host, port dan nama pengguna yang sama dianggap duplikat. Profil baru selalu mendapat ID baru dan perlu login lagi. Batas berkas 8 MiB atau 5.000 akun. Format MMB1 menggunakan AES-256-GCM dan PBKDF2-HMAC-SHA256 dengan 600.000 iterasi serta salt acak per ekspor.
 - **Unduhan** menampilkan progres, tombol batal, dan riwayat 20 unduhan dalam sesi ini. Hingga tiga transfer dapat berjalan bersamaan. Menutup panel membiarkan transfer berjalan. Menutup aplikasi atau membuat ulang Activity dapat menghentikan transfer. Unduhan blob membutuhkan halaman asal tetap terbuka. Membersihkan riwayat tidak menghapus file.
-- **Tema gelap** mengikuti sistem untuk antarmuka pengelola. Halaman Muse mengendalikan tampilannya sendiri.
+- **Tema gelap** secara default mengikuti sistem untuk antarmuka pengelola. Halaman Muse mengendalikan tampilannya sendiri.
 
 Daftar mendaur ulang kartu yang terlihat. Pembacaan akun, enkripsi, dan penulisan diurutkan di latar belakang. Aplikasi menyiapkan mesin WebView setelah daftar tampil tanpa membuka situs. Upload melalui toolbar membaca satu potongan 256 KiB setiap kali. Jika total melebihi 60 MiB, gunakan pemilih file halaman.
 
 ## Perlindungan data dari 3.12.1
 
-- Versi ini dapat memperbarui 3.12, 3.12.1 atau 3.13 Preview bila ditandatangani dengan kunci uji yang sama. Daftar akun lama di penyimpanan versi uji dimigrasikan saat aplikasi dibuka. Jangan hapus data aplikasi bila kunci tidak tersedia.
+- Versi ini dapat memperbarui 3.12, 3.12.1, 3.13 atau 3.14 Preview bila ditandatangani dengan kunci uji yang sama. Daftar akun lama di penyimpanan versi uji dimigrasikan saat aplikasi dibuka. Jangan hapus data aplikasi bila kunci tidak tersedia.
 - Daftar akun termasuk kata sandi proxy dienkripsi dengan AES-GCM. Kunci dibuat di [Android Keystore](https://developer.android.com/privacy-and-security/keystore). Jika data atau kunci tidak dapat dibaca, penyimpanan diblokir untuk mencegah penimpaan.
 - Formulir akun dan impor mengaktifkan [FLAG_SECURE](https://developer.android.com/security/fraud-prevention/activities), menonaktifkan autofill formulir, dan meminta keyboard agar tidak mempelajari isian. Perilaku aktual bergantung pada Android dan keyboard.
 - Pemilih file terikat pada halaman dan akun yang membukanya. Setelah navigasi, pilih ulang file di halaman tujuan. File tidak disuntikkan ulang secara otomatis.
@@ -65,7 +75,7 @@ Daftar mendaur ulang kartu yang terlihat. Pembacaan akun, enkripsi, dan penulisa
 
 ## Cara mencoba
 
-1. Instal **Muse-Manager-v3.14-preview.apk**. Pastikan aplikasi baru tampil sebagai **Muse Manager Uji**.
+1. Instal **Muse-Manager-v3.15-preview.apk**. Pastikan aplikasi baru tampil sebagai **Muse Manager Uji**.
 2. Ketuk **Tambah akun**, isi nama, lalu pilih koneksi langsung atau atur proxy. Gunakan data uji.
 3. Jika menempel proxy, ketuk **Isi dari Tempelan**, periksa hasilnya, lalu simpan.
 4. Untuk beberapa akun sekaligus, pilih **Impor proxy**. Tempel satu proxy per baris, ketuk **Pratinjau**, lalu tinjau duplikat dan kesalahan sebelum menyimpan.
