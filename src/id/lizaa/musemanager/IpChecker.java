@@ -67,7 +67,7 @@ public class IpChecker {
     static void writeGet(OutputStream out, String host, String path) throws IOException {
         String req = "GET " + path + " HTTP/1.1\r\n"
                 + "Host: " + host + "\r\n"
-                + "User-Agent: MuseManager/3.12.1\r\n"
+                + "User-Agent: MuseManager/3.14\r\n"
                 + "Accept: application/json\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(req.getBytes(StandardCharsets.ISO_8859_1));

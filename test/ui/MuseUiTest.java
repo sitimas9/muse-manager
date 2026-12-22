@@ -40,6 +40,7 @@ public class MuseUiTest {
     // Robolectric tidak menyediakan Android Keystore. Kunci ephemeral hanya untuk JVM tes.
     public static class TestActivity extends MainActivity {
         private SecretKey key;
+        @Override void executeStore(Runnable task) { task.run(); }
         @Override AccountStore openStore() {
             return new AccountStore(this, create -> {
                 if (key == null && create) {
@@ -248,7 +249,7 @@ public class MuseUiTest {
         tap("Info");
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(dialog.isShowing());
-        assertEquals("Cek rilis", dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        assertEquals("Cek pembaruan", dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
         dialog.dismiss();
     }
 
@@ -408,5 +409,354 @@ public class MuseUiTest {
             else assertArrayEquals(new android.net.Uri[]{file}, results.get(0));
         }
         tap("Kembali ke daftar akun");
+    }
+
+    private void createAccount(String name) {
+        tap("＋ Tambah akun");
+        get("Misalnya, Studio").setText(name);
+        tap("Simpan");
+    }
+
+    @Test public void favoritesAndSearch() {
+        createAccount("Dapur");
+        createAccount("Studio");
+        choose("Studio",6);
+        assertTrue(store.load().get(1).favorite);
+        tap("Filter favorit");
+        get("Studio");
+        assertNull(find(root(),"Dapur"));
+        tap("Filter favorit");
+        get("Cari akun").setText("dAP");
+        get("Dapur");
+        assertNull(find(root(),"Studio"));
+        get("Cari akun").setText("");
+        get("Studio");
+    }
+
+    @Test public void largeListOnlyRendersVisibleCards() {
+        tap("Impor proxy");
+        StringBuilder proxies = new StringBuilder();
+        for (int i=0; i<300; i++) proxies.append("p").append(i).append(".example:8080\n");
+        get("user:pass@host:8080\nuser:pass@host:1080\nhttps://token.host:7149").setText(proxies);
+        tap("Pratinjau");
+        tap("Buat 300 Akun");
+        get("Akun 1");
+        android.widget.ListView list = org.robolectric.util.ReflectionHelpers.getField(app,"accountList");
+        assertEquals(300,list.getCount());
+        assertTrue(list.getChildCount() > 0 && list.getChildCount() < 10);
+        System.out.println("API " + Build.VERSION.SDK_INT + " · kartu ditampilkan "
+                + list.getChildCount() + "/" + list.getCount());
+        get("Cari akun").setText("Akun 300");
+        get("Akun 300");
+        assertEquals(1,list.getCount());
+        tap("Buka Muse");
+        Account active = org.robolectric.util.ReflectionHelpers.getField(app,"activeAccount");
+        assertEquals("Akun 300", active.name);
+        tap("Kembali ke daftar akun");
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-night-xhdpi")
+    @Test public void nightList() throws Exception {
+        createAccount("Studio");
+        createAccount("Proyek pribadi");
+        choose("Studio",6);
+        assertTrue((Boolean) org.robolectric.util.ReflectionHelpers.getField(app,"dark"));
+        get("Filter favorit");
+        screenshot("night");
+    }
+
+    @Test public void switchClosesOldPage() {
+        createAccount("Satu");
+        createAccount("Dua");
+        tap("Buka Muse");
+        Object before = org.robolectric.util.ReflectionHelpers.getField(app,"webView");
+        tap("Pindah akun");
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Dua",dialog.getListView().getAdapter().getItem(0));
+        shadowOf(dialog).clickOnItem(0);
+        get("Pindah akun");
+        Account active = org.robolectric.util.ReflectionHelpers.getField(app,"activeAccount");
+        assertEquals("Dua",active.name);
+        assertNotSame(before,org.robolectric.util.ReflectionHelpers.getField(app,"webView"));
+        tap("Kembali ke daftar akun");
+    }
+
+    @Test public void inviteRejectsUnrelatedHost() {
+        createAccount("Studio");
+        choose("Studio",7);
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        EditText input = (EditText) find(dialog.getWindow().getDecorView(),"Tautan undangan Muse");
+        assertNotNull(input);
+        assertFalse(input.isSaveEnabled());
+        assertNotEquals(0,dialog.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE);
+        input.setText("https://other.example/entry#sample");
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        assertNotNull(input.getError());
+        assertTrue(dialog.isShowing());
+        assertNull(org.robolectric.util.ReflectionHelpers.getField(app,"webView"));
+        dialog.dismiss();
+    }
+
+    @Test public void downloadsOnlyInCurrentSession() {
+        createAccount("Studio");
+        tap("↓  Unduhan");
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(find(dialog.getWindow().getDecorView(),"Belum ada unduhan di sesi ini."));
+        dialog.dismiss();
+    }
+
+    @Test public void backupRoundTripAndWrongPassword() throws Exception {
+        Account a = fixture();
+        a.favorite = true;
+        char[] password = "sample-only-123!".toCharArray();
+        byte[] raw = AccountBackup.seal(java.util.Collections.singletonList(a), password);
+        assertFalse(new String(raw, java.nio.charset.StandardCharsets.ISO_8859_1).contains(a.password));
+        java.util.List<Account> read = AccountBackup.read(new java.io.ByteArrayInputStream(raw),password);
+        Account b = read.get(0);
+        assertEquals(a.password,b.password);
+        assertTrue(b.favorite);
+        assertEquals("",b.lastIp);
+        assertNotEquals(a.id,b.id);
+        assertTrue(AccountBackup.additions(java.util.Collections.singletonList(a),read).isEmpty());
+        assertEquals(1,AccountBackup.additions(java.util.Collections.emptyList(),read).size());
+        assertThrows(java.security.GeneralSecurityException.class, () -> AccountBackup.read(
+                new java.io.ByteArrayInputStream(raw),"wrong-sample-123".toCharArray()));
+        raw[raw.length-1] ^= 1;
+        assertThrows(java.security.GeneralSecurityException.class, () -> AccountBackup.read(
+                new java.io.ByteArrayInputStream(raw),password));
+        assertThrows(java.io.IOException.class, () -> AccountBackup.seal(read, "short".toCharArray()));
+        assertThrows(java.io.IOException.class, () -> AccountBackup.read(
+                new java.io.ByteArrayInputStream(new byte[0]),password));
+    }
+
+    @Test public void screenLockDefersAccountAccess() {
+        android.content.SharedPreferences prefs = app.getSharedPreferences("privacy",0);
+        prefs.edit().putBoolean("lock",true).commit();
+        try {
+            PrivacyGate gate = new PrivacyGate(app);
+            assertTrue(gate.locked());
+            boolean[] opened = {false};
+            gate.whenOpen(() -> opened[0]=true);
+            gate.result(android.app.Activity.RESULT_OK);
+            assertFalse(opened[0]);
+            assertTrue(gate.locked());
+            assertNotEquals(0,app.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE);
+            gate.destroy();
+        } finally { prefs.edit().clear().commit(); }
+    }
+
+    @Test public void choosesDocumentWithoutGrantingStoragePermission() {
+        tap("Pulihkan cadangan");
+        android.content.Intent intent = shadowOf(app).getNextStartedActivityForResult().intent;
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT,intent.getAction());
+        assertTrue(intent.hasCategory(android.content.Intent.CATEGORY_OPENABLE));
+    }
+
+    @Test public void downloadPanelCanCancelAndClear() {
+        MainActivity.MediaStoreSink sink = app.new MediaStoreSink();
+        sink.task.name = "sample.txt";
+        app.history.add(sink);
+        app.downloads();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        View panel = dialog.getWindow().getDecorView();
+        assertNotNull(find(panel,"sample.txt"));
+        find(panel,"Batalkan").performClick();
+        assertTrue(sink.task.cancelled);
+        sink.task.finish(false);
+        assertEquals("Dibatalkan", sink.task.state);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(app.history.isEmpty());
+    }
+
+    @Test public void lockedLaunchKeepsAccountStoreClosed() {
+        android.content.SharedPreferences prefs = app.getSharedPreferences("privacy",0);
+        prefs.edit().putBoolean("lock",true).commit();
+        try {
+            org.robolectric.android.controller.ActivityController<TestActivity> second =
+                    Robolectric.buildActivity(TestActivity.class).setup();
+            assertNull(org.robolectric.util.ReflectionHelpers.getField(second.get(),"store"));
+            PrivacyGate gate = org.robolectric.util.ReflectionHelpers.getField(second.get(),"gate");
+            assertTrue(gate.locked());
+            second.pause().stop().destroy();
+        } finally {
+            prefs.edit().clear().commit();
+        }
+    }
+
+    @Test public void startupUsesBackgroundExecutor() throws Exception {
+        org.robolectric.android.controller.ActivityController<MainActivity> controller =
+                Robolectric.buildActivity(MainActivity.class).setup();
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        boolean[] offUi = {false};
+        controller.get().executeStore(() -> {
+            offUi[0] = Looper.myLooper() != Looper.getMainLooper();
+            latch.countDown();
+        });
+        assertTrue(latch.await(15,java.util.concurrent.TimeUnit.SECONDS));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(offUi[0]);
+        assertNotNull(find(controller.get().findViewById(android.R.id.content),"＋ Tambah akun"));
+        controller.pause().stop().destroy();
+    }
+
+    @Test public void hubOrganizesAndFiltersAccounts() throws Exception {
+        createAccount("Pagi");
+        createAccount("Sore");
+        choose("Pagi",8);
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        View view = dialog.getWindow().getDecorView();
+        ((EditText) ((ViewGroup)find(view,"Grup").getParent()).getChildAt(1)).setText("Redaksi");
+        ((EditText) ((ViewGroup)find(view,"Peran agen").getParent()).getChildAt(3)).setText("Editor");
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        tap("Agent Hub");
+        dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Redaksi  ·  1",dialog.getListView().getAdapter().getItem(1));
+        shadowOf(dialog).clickOnItem(1);
+        get("Pagi");
+        assertNull(find(root(),"Sore"));
+        get("Redaksi · Editor");
+        screenshot("hub");
+        tap("Redaksi  ×");
+        get("Sore");
+        assertEquals("Editor",store.load().get(0).role);
+    }
+
+    @Test public void labelAndRoutePreviewDoNotSave() {
+        tap("＋ Tambah akun");
+        get("Misalnya, Studio").setText("Studio");
+        get("user:pass@host:8080").setText("https://proxy.example:443");
+        tap("Isi dari Tempelan");
+        get("Misalnya, Jakarta").setText("Kantor");
+        tap("Uji proxy");
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("ipify",dialog.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        assertTrue(store.load().isEmpty());
+        tap("Simpan");
+        assertEquals("Kantor",store.load().get(0).proxyLabel);
+    }
+
+    @Test public void broadcastRequiresReviewAndStops() throws Exception {
+        createAccount("Pagi");
+        createAccount("Sore");
+        tap("Broadcast");
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        dialog = ShadowAlertDialog.getLatestAlertDialog();
+        View content = dialog.getWindow().getDecorView();
+        find(content,"Tulis prompt untuk agen").setText("Contoh draf");
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        assertNull(org.robolectric.util.ReflectionHelpers.getField(app,"webView"));
+        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        get("Isi draf");
+        screenshot("queue");
+        tap("Lanjut");
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        get("Isi draf");
+        HubTools.Queue q = org.robolectric.util.ReflectionHelpers.getField(app,"broadcast");
+        assertEquals("Sore",q.current().name);
+        assertEquals(1,q.skipped);
+        tap("Stop");
+        assertTrue(q.stopped);
+        assertNull(org.robolectric.util.ReflectionHelpers.getField(app,"broadcast"));
+        assertFalse(org.robolectric.util.ReflectionHelpers.getField(app,"broadcastLog").toString()
+                .contains("Contoh draf"));
+        tap("Kembali ke daftar akun");
+    }
+
+    @Test public void encryptedPromptsAreIndependent() throws Exception {
+        createAccount("Contoh");
+        store.load();
+        store.savePrompts(java.util.Arrays.asList("SAMPLE_PRIVATE_DRAFT","Contoh prompt"));
+        assertFalse(prefs().getAll().toString().contains("SAMPLE_PRIVATE_DRAFT"));
+        assertEquals(2,store.prompts().size());
+        assertEquals("Contoh",store.load().get(0).name);
+        prefs().edit().putString("prompt_gcm_v1",prefs().getString("akun_gcm_v1","")).commit();
+        assertThrows(Exception.class,store::prompts);
+        assertEquals(1,store.load().size());
+    }
+
+    @Test public void updateChecksPackageVersionAndSigner() throws Exception {
+        String metadata = "{\"package\":\"id.lizaa.musemanager.preview\",\"versionCode\":19,"
+                + "\"versionName\":\"3.15-preview\",\"size\":412344,\"sha256\":\""
+                + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}";
+        PreviewUpdates.Entry entry = new PreviewUpdates.Entry(metadata);
+        assertEquals("Muse-Uji-19.apk",entry.path());
+        assertTrue(PreviewUpdates.eligible(app.getPackageName(),18,19,entry.version,entry));
+        assertFalse(PreviewUpdates.eligible(app.getPackageName(),18,18,entry.version,null));
+        assertFalse(PreviewUpdates.eligible(app.getPackageName(),18,17,entry.version,null));
+        assertFalse(PreviewUpdates.eligible("id.lizaa.musemanager",18,19,entry.version,entry));
+        assertFalse(PreviewUpdates.eligible(app.getPackageName(),18,20,entry.version,entry));
+        assertFalse(PreviewUpdates.eligible(app.getPackageName(),18,19,"3.15",entry));
+        assertThrows(Exception.class,() -> new PreviewUpdates.Entry(metadata.replace("412344","987654321")));
+        assertThrows(Exception.class,() -> new PreviewUpdates.Entry(metadata.replace("preview","main")));
+        android.content.pm.Signature[] own = {new android.content.pm.Signature(new byte[]{1,2,3})};
+        android.content.pm.Signature[] unrelated = {new android.content.pm.Signature(new byte[]{1,2,4})};
+        assertTrue(PreviewUpdates.matches(own,own));
+        assertFalse(PreviewUpdates.matches(own,unrelated));
+        assertFalse(PreviewUpdates.matches(own,null));
+        assertThrows(java.io.IOException.class,() -> PreviewUpdates.copy(
+                new java.io.ByteArrayInputStream(new byte[257]),new java.io.ByteArrayOutputStream(),256));
+    }
+
+    @Test public void localApkPickerIsExplicit() {
+        tap("Info");
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Pilih APK",dialog.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        android.content.Intent intent = shadowOf(app).getNextStartedActivityForResult().intent;
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT,intent.getAction());
+        assertEquals("application/vnd.android.package-archive",intent.getType());
+    }
+
+    @Test public void updateFileInCacheUsesPrivateProvider() throws Exception {
+        java.io.File dir = new java.io.File(app.getCacheDir(),"update");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        java.io.File file = java.io.File.createTempFile("preview-",".apk",dir);
+        try {
+            try (FileOutputStream out = new FileOutputStream(file)) { out.write(new byte[]{97,98,99}); }
+            assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    PreviewUpdates.digest(file));
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(app,
+                    app.getPackageName()+".fileprovider",file);
+            assertEquals("content",uri.getScheme());
+            assertEquals("/update/"+file.getName(),uri.getPath());
+            assertFalse(app.safeSelectedFile(uri));
+            PreviewUpdates.Entry wrong = new PreviewUpdates.Entry("{\"package\":\"id.lizaa.musemanager.preview\","
+                    + "\"versionCode\":19,\"versionName\":\"3.15-preview\",\"size\":3,\"sha256\":\""
+                    + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}");
+            assertThrows(java.io.IOException.class,() -> PreviewUpdates.verify(app,file,wrong));
+        } finally { file.delete(); }
+    }
+
+    @Test public void mediaOnlyGrantsRecognizedRequests() {
+        assertEquals(0,CaptureGate.permissions(new String[]{"unknown"}).length);
+        assertEquals(0,CaptureGate.permissions(new String[]{
+                android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE,"unknown"}).length);
+        assertArrayEquals(new String[]{android.Manifest.permission.CAMERA,android.Manifest.permission.RECORD_AUDIO},
+            CaptureGate.permissions(new String[]{android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE,
+                    android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE}));
+        assertFalse(app.permitsCapture(null,0,"https://muse.ai/"));
+    }
+
+    @Test public void warmPagesEvictAndRelease() {
+        WarmPages pages = new WarmPages();
+        android.webkit.WebView[] views = new android.webkit.WebView[3];
+        for (int i = 0; i < 3; i++) {
+            views[i]=new android.webkit.WebView(app);
+            views[i].loadUrl("https://muse.ai/chat");
+            pages.keep("profile"+i, views[i]);
+        }
+        assertEquals(2,pages.size());
+        assertNull(pages.take("profile0"));
+        assertSame(views[1],pages.take("profile1"));
+        assertEquals(1,pages.size());
+        pages.clear();
+        assertEquals(0,pages.size());
+        views[1].destroy();
     }
 }

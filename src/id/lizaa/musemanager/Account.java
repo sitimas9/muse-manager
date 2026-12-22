@@ -6,7 +6,7 @@ import org.json.JSONObject;
 import java.util.UUID;
 
 /** Satu akun Muse + konfigurasi proxy-nya. Semua data diisi sendiri oleh pengguna. */
-public class Account {
+public class Account implements Cloneable {
     public String id;
     public String name;
     /** "none" | "http" | "https" | "socks5" */
@@ -22,6 +22,8 @@ public class Account {
     public long lastIpAt;
     /** Mode desktop (v3.3): UA Chrome desktop, buat edit File sistem dll. */
     public boolean desktopMode;
+    public boolean favorite;
+    public String group = "", role = "", proxyLabel = "";
     /** Download selalu lewat proxy (v3.4): lewati dialog pilihan rute. */
     public boolean downloadAlwaysProxy;
     /** Kunci keyboard (v3.7): IME tidak pernah muncul di WebView akun ini. */
@@ -57,12 +59,10 @@ public class Account {
         return !"none".equals(proxyType) && host != null && !host.trim().isEmpty() && port > 0 && port <= 65535;
     }
 
+    // Bidang akun hanya String dan primitif. Salin sebelum mengantrekan penulisan.
     Account copy() {
-        try {
-            return fromJson(toJson());
-        } catch (JSONException e) {
-            throw new IllegalStateException("Tidak dapat menyalin akun", e);
-        }
+        try { return (Account) super.clone(); }
+        catch (CloneNotSupportedException impossible) { throw new AssertionError(impossible); }
     }
 
     boolean sameRoute(Account other) {
@@ -116,6 +116,10 @@ public class Account {
         o.put("lastCountryCode", lastCountryCode == null ? "" : lastCountryCode);
         o.put("lastIpAt", lastIpAt);
         o.put("desktopMode", desktopMode);
+        o.put("favorite", favorite);
+        o.put("group", group);
+        o.put("role", role);
+        o.put("proxyLabel", proxyLabel);
         o.put("downloadAlwaysProxy", downloadAlwaysProxy);
         o.put("keyboardLocked", keyboardLocked);
         o.put("syncTzLang", syncTzLang);
@@ -138,6 +142,10 @@ public class Account {
         a.lastCountryCode = o.optString("lastCountryCode", "");
         a.lastIpAt = o.optLong("lastIpAt", 0);
         a.desktopMode = o.optBoolean("desktopMode", false);
+        a.favorite = o.optBoolean("favorite", false);
+        a.group = o.optString("group", "");
+        a.role = o.optString("role", "");
+        a.proxyLabel = o.optString("proxyLabel", "");
         a.downloadAlwaysProxy = o.optBoolean("downloadAlwaysProxy", false);
         a.keyboardLocked = o.optBoolean("keyboardLocked", false);
         a.syncTzLang = o.optBoolean("syncTzLang", false);

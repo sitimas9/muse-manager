@@ -195,6 +195,105 @@ public final class OfflineNetworkTest {
         } catch (IOException expected) {
             check(expected.getMessage().contains("terlalu besar"), "batas respons cek IP");
         }
+        check(AccountTools.isInvitation("https://muse.ai/invite#example"), "tautan undangan");
+        check(AccountTools.isInvitation("https://www.muse.ai/#example"), "tautan www");
+        for (String invalid : new String[]{null,"","https://muse.ai/invite","http://muse.ai/#abc",
+                "https://muse.ai.invalid/#abc","https://u@muse.ai/#abc","https://muse.ai:9999/#abc",
+                "file:///muse.ai#abc","https://muse.ai/#","https://other.example/?url=muse.ai#abc"})
+            check(!AccountTools.isInvitation(invalid), "abaikan tautan tidak sesuai");
+
+        Account a1 = new Account(), a2 = new Account(), a3 = new Account();
+        a1.name = "Senja"; a2.name = "Pagi"; a3.name = "Malam";
+        a3.favorite = true;
+        java.util.List<Account> list = java.util.Arrays.asList(a1,a2,a3);
+        check(AccountTools.visible(list,"",false).equals(java.util.Arrays.asList(a3,a1,a2)), "urutan favorit");
+        check(AccountTools.visible(list," PAgi ",false).get(0)==a2, "cari nama akun");
+        check(AccountTools.visible(list,"a",true).size()==1, "filter favorit");
+        check(AccountTools.visible(list,"SENJA",true).isEmpty(), "filter gabungan");
+        Account copy = a3.copy();
+        copy.favorite = false;
+        check(a3.favorite && copy.id.equals(a3.id), "snapshot independen");
+
+        DownloadTask cancelled = new DownloadTask("contoh");
+        check(cancelled.cancel(), "batal sebelum koneksi");
+        try {
+            Downloader.download(a,url,null,null,null,new Sink(),cancelled);
+            throw new AssertionError("unduhan tetap jalan");
+        } catch (InterruptedIOException expected) {
+            check(responses.isEmpty(), "tanpa koneksi ketika dibatalkan");
+        }
+        DownloadTask committing = new DownloadTask("tes");
+        committing.committing();
+        check(!committing.cancel(), "jaga file saat dipublikasikan");
+        committing.finish(true);
+        check(committing.finished && committing.state.equals("Selesai"), "status selesai");
+
+        a.proxyType = "http";
+        a.port = 8888;
+        new MemorySocket(ok + "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef");
+        Sink interrupted = new Sink();
+        try {
+            Downloader.download(a,url,null,null,null,interrupted, (done,total) -> {
+                throw new InterruptedIOException();
+            });
+            throw new AssertionError("unduhan tidak berhenti");
+        } catch (InterruptedIOException expected) {
+            check(interrupted.aborted && !interrupted.committed, "bersihkan file parsial");
+        }
+        byte[] input = new byte[2 * UploadInjector.CHUNK_BYTES + 7];
+        new java.util.Random(42).nextBytes(input);
+        ByteArrayInputStream shortReads = new ByteArrayInputStream(input) {
+            @Override public synchronized int read(byte[] b,int off,int len) {
+                return super.read(b,off,Math.min(len,1000));
+            }
+        };
+        ByteArrayOutputStream assembled = new ByteArrayOutputStream();
+        byte[] buffer = new byte[UploadInjector.CHUNK_BYTES];
+        int count = 0, length;
+        while ((length = UploadInjector.readPart(shortReads,buffer)) > 0) {
+            assembled.write(buffer,0,length);
+            count++;
+        }
+        check(count == 3 && java.util.Arrays.equals(input,assembled.toByteArray()), "potongan pendek");
+        check(UploadInjector.readPart(shortReads,buffer)==0, "akhir stream");
+        Account agent1 = new Account(), agent2 = new Account();
+        agent1.name="Riset"; agent1.role="Peneliti"; agent1.group="Redaksi";
+        agent1.proxyLabel="Jakarta"; agent2.name="Editor";
+        java.util.List<Account> agents = java.util.Arrays.asList(agent1,agent2);
+        check(HubTools.groups(agents).equals(java.util.Collections.singletonList("Redaksi")),"kelompok");
+        java.util.Map<String,Integer> sizes = HubTools.groupSizes(java.util.Arrays.asList(agent1,agent2,agent1));
+        check(sizes.get("Redaksi")==2 && sizes.get("")==1,"jumlah anggota per grup");
+        check(HubTools.members(agents,"Redaksi").get(0)==agent1,"anggota grup");
+        check(HubTools.members(agents,"").get(0)==agent2,"tanpa grup");
+        check(AccountTools.visible(agents,"jakarta",false).size()==1,"filter label");
+        check(AccountTools.visible(agents,"peneliti",false).size()==1,"filter peran");
+        check(AccountTools.visible(agents,"redaksi",false).size()==1,"filter grup");
+        HubTools.Queue pending = new HubTools.Queue(java.util.Arrays.asList(agent1,agent2,agent1),"contoh");
+        check(pending.targets.size()==2,"tanpa duplikat");
+        check(!pending.advance(agent2,true) && pending.current()==agent1,"abaikan hasil akun lain");
+        check(pending.advance(agent1,true) && pending.sent==1,"satu terkirim");
+        check(!pending.advance(agent1,true) && pending.current()==agent2,"hasil berulang diabaikan");
+        check(pending.advance(agent2,false) && pending.skipped==1 && pending.current()==null,"lewati");
+        pending = new HubTools.Queue(agents,"contoh");
+        pending.stopped=true;
+        check(pending.current()==null && !pending.advance(agent1,true),"berhenti");
+        check(!HubTools.draft("contoh").contains(".click()"),"isi draf tidak mengirim");
+        check(HubTools.sameMuse("https://muse.ai/chat","https://muse.ai:443/"),"asal sesuai");
+        for (String other : new String[]{"http://muse.ai","https://muse.ai.example.com","file:///sample",
+                "https://www.muse.ai","https://x@muse.ai","https://muse.ai:8443",null}) {
+            check(!HubTools.sameMuse("https://muse.ai/chat",other),"tolak asal lain");
+        }
+        String home = "https://muse.ai/chat";
+        check(HubTools.canKeep(agent1,true,true,false,home),"cache langsung");
+        check(!HubTools.canKeep(agent1,false,true,false,home),"tanpa profil");
+        check(!HubTools.canKeep(agent1,true,false,false,home),"belum siap");
+        check(!HubTools.canKeep(agent1,true,true,true,home),"halaman privat");
+        check(!HubTools.canKeep(agent1,true,true,false,home+"#example"),"fragmen privat");
+        agent1.proxyType="https"; agent1.host="server.example"; agent1.port=443;
+        check(!HubTools.canKeep(agent1,true,true,false,home),"tanpa cache untuk proxy");
+        check(HubTools.problem(new IOException("407 sample")).startsWith("Autentikasi"),"kode autentikasi");
+        check(!HubTools.problem(new UnknownHostException("server.example")).contains("server.example"),"tanpa host");
+        check(HubTools.problem(new java.net.SocketTimeoutException()).contains("habis"),"waktu tunggu");
         check(responses.isEmpty(), "semua respons telah digunakan");
         System.out.println("OfflineNetworkTest: " + passed + " lolos, 0 gagal");
     }

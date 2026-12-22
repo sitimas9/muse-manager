@@ -3,27 +3,9 @@ package id.lizaa.musemanager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-
-/**
- * Cek update ke GitHub Releases repo resmi kita:
- * https://api.github.com/repos/sitimas9/muse-manager/releases/latest
- *
- * Selalu koneksi LANGSUNG (tidak lewat proxy akun), tidak mengirim data
- * akun/proxy apa pun — cuma GET publik dengan User-Agent aplikasi.
- * Panggil dari background thread; kegagalan (offline dll.) dilempar
- * sebagai Exception dan pemanggil wajib diam saja.
- */
+/** Identitas repo dan parser versi rilis utama terdahulu. */
 public class UpdateChecker {
     public static final String REPO = "sitimas9/muse-manager";
-    private static final String LATEST_URL =
-            "https://api.github.com/repos/" + REPO + "/releases/latest";
-    private static final int TIMEOUT_MS = 12000;
-
     public static class Release {
         public String tagName;       // mis. "v3.1" atau "3.1"
         public String version;       // tagName tanpa awalan v
@@ -31,34 +13,6 @@ public class UpdateChecker {
         public String notes;         // body release (markdown mentah)
         public String apkUrl;        // browser_download_url aset .apk
         public long apkSize;         // byte, 0 bila tidak diketahui
-    }
-
-    /** Ambil rilis terbaru; null bila tidak ada aset .apk di rilis itu. */
-    public static Release fetchLatest() throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(LATEST_URL).openConnection();
-        conn.setConnectTimeout(TIMEOUT_MS);
-        conn.setReadTimeout(TIMEOUT_MS);
-        conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "MuseManagerOurs/3.4");
-        conn.setInstanceFollowRedirects(true);
-        int code = conn.getResponseCode();
-        if (code != 200) {
-            throw new Exception("GitHub membalas HTTP " + code);
-        }
-        String body;
-        try (InputStream in = conn.getInputStream()) {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] tmp = new byte[8192];
-            int n;
-            while ((n = in.read(tmp)) != -1) {
-                buf.write(tmp, 0, n);
-                if (buf.size() > 1024 * 1024) break;
-            }
-            body = new String(buf.toByteArray(), StandardCharsets.UTF_8);
-        } finally {
-            conn.disconnect();
-        }
-        return parseRelease(body);
     }
 
     static Release parseRelease(String json) throws Exception {

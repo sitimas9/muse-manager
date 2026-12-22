@@ -100,11 +100,27 @@ public final class UploadInjector {
                 + "',mime:'" + jsEscape(mime) + "',parts:[]});return 'ok';})()";
     }
 
-    /** Tambah satu potongan base64 ke file terakhir. */
+    /** Gabungkan bacaan pendek dari provider tanpa menampung satu file penuh. */
+    static int readPart(java.io.InputStream input, byte[] buffer) throws java.io.IOException {
+        int offset = 0;
+        while (offset < buffer.length) {
+            int n = input.read(buffer, offset, buffer.length - offset);
+            if (n < 0) break;
+            if (n == 0) throw new java.io.IOException();
+            offset += n;
+        }
+        return offset;
+    }
+
+    static final String JS_CLEAR = "window.__mmUpFiles=[];window.__mmUpInput=null;";
+
+    /** Ubah satu potongan menjadi Blob agar halaman tidak menyimpan semua string base64. */
     public static String jsChunk(String base64) {
         // base64 alfabetnya aman buat literal JS, tidak perlu escape.
         return "(function(){var f=window.__mmUpFiles[window.__mmUpFiles.length-1];"
-                + "f.parts.push('" + base64 + "');return 'ok';})()";
+                + "var bin=atob('" + base64 + "');var bytes=new Uint8Array(bin.length);"
+                + "for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);"
+                + "f.parts.push(new Blob([bytes]));return 'ok';})()";
     }
 
     /**
@@ -118,11 +134,7 @@ public final class UploadInjector {
             + "if(!input||!document.contains(input))return 'none';"
             + "var dt=new DataTransfer();"
             + "(window.__mmUpFiles||[]).forEach(function(f){"
-            + "var blobs=f.parts.map(function(b64){"
-            + "var bin=atob(b64);var bytes=new Uint8Array(bin.length);"
-            + "for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);"
-            + "return bytes;});"
-            + "dt.items.add(new File(blobs,f.name,"
+            + "dt.items.add(new File(f.parts,f.name,"
             + "{type:f.mime||'application/octet-stream',lastModified:Date.now()}));"
             + "});"
             + "input.files=dt.files;"

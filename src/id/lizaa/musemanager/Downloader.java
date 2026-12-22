@@ -37,7 +37,9 @@ public class Downloader {
     }
 
     public interface Progress {
-        void onProgress(long doneBytes, long totalBytes);
+        void onProgress(long doneBytes, long totalBytes) throws IOException;
+        default void check() throws IOException {}
+        default void connected(Socket socket) throws IOException {}
     }
 
     public static class Result {
@@ -72,12 +74,14 @@ public class Downloader {
         URI current = parseHttpUri(url);
         URI origin = current;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (progress != null) progress.check();
             boolean https = "https".equalsIgnoreCase(current.getScheme());
             String host = current.getHost();
             int port = current.getPort() >= 0 ? current.getPort() : (https ? 443 : 80);
             Socket tunnel = ProxyTunnel.open(a, host, port, CONNECT_TIMEOUT_MS, viaProxy);
             Socket conn = tunnel;
             try {
+                if (progress != null) progress.connected(tunnel);
                 conn.setSoTimeout(READ_TIMEOUT_MS);
                 if (https) {
                     conn = ProxyTunnel.wrapTls(tunnel, host, port, READ_TIMEOUT_MS);
@@ -127,6 +131,7 @@ public class Downloader {
                     try (OutputStream out = sink.open(fileName, mime, total)) {
                         done = streamBody(in, out, chunked, total, progress);
                     }
+                    if (progress != null) progress.check();
                     sink.commit();
                 } catch (Exception e) {
                     sink.abort();

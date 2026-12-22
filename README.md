@@ -1,4 +1,4 @@
-# Muse Manager 3.12.1 Preview
+# Muse Manager 3.14 Preview
 
 Aplikasi Android untuk membuka [muse.ai](https://muse.ai) lewat WebView. Versi uji ini memakai source v3.11 dan bisa dipasang berdampingan dengan Muse Manager yang sudah ada.
 
@@ -10,14 +10,43 @@ Aplikasi Android untuk membuka [muse.ai](https://muse.ai) lewat WebView. Versi u
 | Akun dan sesi | Mulai kosong | Tetap di aplikasi utama |
 
 Versi uji tidak menyalin daftar akun, cookie, atau pengaturan aplikasi utama.
-Cek rilis di menu **Info** hanya menampilkan informasi versi dari GitHub.
-Pemeriksaan otomatis dan instalasi pembaruan utama dinonaktifkan untuk versi uji.
+Jika versi uji 3.12, 3.12.1, atau 3.13 sudah terpasang, buka APK baru dengan kunci uji yang sama lalu pilih **Update** di Android. Biarkan aplikasi lama terpasang agar data versi uji tetap ada. Buat cadangan akun terlebih dahulu bila diperlukan.
 Untuk menghapus versi uji, pilih **Muse Manager Uji** di pengaturan aplikasi Android.
 File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 
-## Patch privasi 3.12.1
+## Pembaruan mulai 3.14
 
-- Versi ini dapat memperbarui 3.12 Preview bila ditandatangani dengan kunci uji yang sama. Daftar akun lama di penyimpanan versi uji dimigrasikan saat aplikasi dibuka. Jangan hapus data aplikasi bila kunci tidak tersedia.
+- Buka **Info → Pilih APK** untuk memilih APK versi uji yang lebih baru dari penyimpanan. Ekstrak ZIP terlebih dahulu.
+- **Info → Cek pembaruan** memeriksa `preview.json` di branch `preview-updates` pada [sitimas9/muse-manager](https://github.com/sitimas9/muse-manager). Fungsi unduhan memerlukan kanal yang sudah diterbitkan. Bila belum tersedia, gunakan file lokal. Pengecekan hanya berjalan saat diminta, melalui koneksi perangkat ke GitHub di luar pengaturan proxy akun.
+- Aplikasi memeriksa ID paket, kenaikan kode versi, nama versi preview, dukungan Android serta kecocokan sertifikat. Untuk file dari GitHub, ukuran dan SHA-256 juga harus cocok. Kedua jalur dibatasi 32 MiB. Aplikasi memeriksa kembali file sebelum membukanya melalui pemasang Android.
+- Android dapat meminta izin **Instal aplikasi yang tidak dikenal** untuk Muse Manager Uji. Periksa nama aplikasi dan setujui pemasangan. Izin bisa dicabut kembali. Tidak ada pemasangan otomatis saat membuka aplikasi.
+
+## Fitur baru 3.14
+
+- **Agent Hub** merangkum jumlah akun, favorit, proxy dan grup. Gunakan ⋮ di kartu → **Grup dan peran** untuk mengelompokkan akun atau memilih grup yang ada. Nama grup dan peran hanya label lokal. Pilih grup di Agent Hub untuk memfilter daftar. **Konek Muse** membuka undangan di akun yang dipilih.
+- **Broadcast** membuat antrean lokal. Pilih grup dan penerima, tulis prompt, tinjau lalu mulai. Buka percakapan yang tepat di tiap akun, ketuk **Isi draf**, periksa isi, lalu **Kirim** dan konfirmasi. Bila editor atau tombol tidak bisa dikenali, lanjutkan langsung di halaman Muse. Periksa hasilnya sebelum **Lanjut → Sudah dikirim** atau **Lewati**. **Stop** menghentikan antrean dan membiarkan halaman sekarang terbuka. Draf yang sudah diisikan dapat tersimpan di Muse.
+- **Template favorit** menyimpan hingga 30 prompt terenkripsi di perangkat. Batas satu prompt 8.000 karakter. Template tidak ikut cadangan akun. **Riwayat Broadcast** menyimpan hingga 20 ringkasan sesi tanpa isi prompt. Hitungan terkirim mengikuti konfirmasi pengguna, tanpa verifikasi penerimaan dari server.
+- **Smart Background** opsional di menu ⋮ menyimpan hingga dua halaman selama lima menit agar perpindahan akun lebih cepat. Hanya halaman Muse berkoneksi langsung pada WebView dengan profil terpisah yang memenuhi syarat. Aplikasi menjeda WebView dan memblokir muatan jaringan baru pada halaman tersimpan. Halaman dapat ditutup saat memori menipis, memakai proxy, mengunci aplikasi atau membuka undangan, panggilan dan Broadcast. Simpan draf penting sebelum berpindah.
+- **Proxy Manager** menampilkan akun, label koneksi dan hasil uji terakhir selama sesi. Pada formulir akun pilih **Uji proxy** sebelum menyimpan. Pilih ipify atau Country.is. Waktu respons di bawah satu detik berwarna hijau, satu hingga kurang dari tiga detik berwarna kuning, tiga detik atau lebih dan kegagalan berwarna merah. Waktu ini juga mencakup koneksi ke layanan tes.
+- **Kamera dan mikrofon** memerlukan persetujuan saat diminta oleh halaman Muse yang aktif. Permintaan dari domain lain atau selama Broadcast ditolak. Untuk panggilan WebRTC, pilih ⋮ → **Mode panggilan** pada akun dengan koneksi langsung. Mengubah mode memuat ulang halaman. WebRTC bisa memperlihatkan IP perangkat. Halaman yang menggunakan media atau mode panggilan ditutup saat aplikasi masuk latar belakang. Ketersediaan panggilan bergantung pada Muse dan WebView.
+
+## Fitur 3.13
+
+- **Pindah akun** dengan mengetuk nama akun di toolbar Muse. Simpan draf dulu karena halaman sebelumnya bisa ditutup. Profil dan rute untuk akun tujuan disiapkan sebelum halaman dimuat.
+- **Favorit dan pencarian** tersedia di daftar akun. Pilih ⋮ di kartu lalu **Jadikan favorit**. Filter bintang hanya menampilkan favorit. Pencarian mencakup nama akun, grup, peran, dan label proxy.
+- **Cek IP** memperlihatkan hasil pemeriksaan terakhir selama sesi ini. Waktu dalam ms mencakup seluruh permintaan HTTPS ke layanan pilihan, termasuk koneksi proxy jika dipakai. Pemeriksaan hanya berjalan atas permintaan.
+- **Konek Muse** ada di menu ⋮ aplikasi, kartu, dan halaman Muse. Pilih akun dan tempel tautan HTTPS lengkap dari muse.ai atau www.muse.ai dengan bagian #. Pastikan tautan berasal dari orang yang dikenal. Buka dan periksa identitas serta izin langsung di [Muse Network](https://muse.ai/blog/how-we-built-muse-network). Aplikasi hanya membuka undangan. Aplikasi tidak menyimpan tautan dalam daftar atau cadangan. Riwayat halaman WebView dan clipboard tetap perlu dijaga.
+- **Kunci privasi** bisa diaktifkan di menu ⋮ aplikasi. Android memeriksa [biometrik atau kunci layar](https://developer.android.com/identity/sign-in/biometric-auth) saat mengaktifkan, menonaktifkan, membuka kembali aplikasi dan kembali dari latar belakang. Pada Android 8 gunakan kunci layar. Kunci ini membatasi akses tampilan. Matikan fitur ini sebelum menghapus kunci layar perangkat.
+- **Cadangan terenkripsi** dibuat melalui menu ⋮ dengan kata sandi minimal 12 karakter. Pilih lokasi tepercaya di pemilih dokumen Android. Berkas .mmb mencakup pengaturan dan kredensial proxy. Cookie, sesi login, riwayat IP dan unduhan tidak ikut. Simpan kata sandi sendiri. Tidak tersedia pemulihan kata sandi.
+- **Pulihkan cadangan** akan meminta konfirmasi jumlah akun. Kombinasi nama akun, jenis proxy, host, port dan nama pengguna yang sama dianggap duplikat. Profil baru selalu mendapat ID baru dan perlu login lagi. Batas berkas 8 MiB atau 5.000 akun. Format MMB1 menggunakan AES-256-GCM dan PBKDF2-HMAC-SHA256 dengan 600.000 iterasi serta salt acak per ekspor.
+- **Unduhan** menampilkan progres, tombol batal, dan riwayat 20 unduhan dalam sesi ini. Hingga tiga transfer dapat berjalan bersamaan. Menutup panel membiarkan transfer berjalan. Menutup aplikasi atau membuat ulang Activity dapat menghentikan transfer. Unduhan blob membutuhkan halaman asal tetap terbuka. Membersihkan riwayat tidak menghapus file.
+- **Tema gelap** mengikuti sistem untuk antarmuka pengelola. Halaman Muse mengendalikan tampilannya sendiri.
+
+Daftar mendaur ulang kartu yang terlihat. Pembacaan akun, enkripsi, dan penulisan diurutkan di latar belakang. Aplikasi menyiapkan mesin WebView setelah daftar tampil tanpa membuka situs. Upload melalui toolbar membaca satu potongan 256 KiB setiap kali. Jika total melebihi 60 MiB, gunakan pemilih file halaman.
+
+## Perlindungan data dari 3.12.1
+
+- Versi ini dapat memperbarui 3.12, 3.12.1 atau 3.13 Preview bila ditandatangani dengan kunci uji yang sama. Daftar akun lama di penyimpanan versi uji dimigrasikan saat aplikasi dibuka. Jangan hapus data aplikasi bila kunci tidak tersedia.
 - Daftar akun termasuk kata sandi proxy dienkripsi dengan AES-GCM. Kunci dibuat di [Android Keystore](https://developer.android.com/privacy-and-security/keystore). Jika data atau kunci tidak dapat dibaca, penyimpanan diblokir untuk mencegah penimpaan.
 - Formulir akun dan impor mengaktifkan [FLAG_SECURE](https://developer.android.com/security/fraud-prevention/activities), menonaktifkan autofill formulir, dan meminta keyboard agar tidak mempelajari isian. Perilaku aktual bergantung pada Android dan keyboard.
 - Pemilih file terikat pada halaman dan akun yang membukanya. Setelah navigasi, pilih ulang file di halaman tujuan. File tidak disuntikkan ulang secara otomatis.
@@ -25,7 +54,7 @@ File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 
 ## Perubahan
 
-- Tampilan terang dengan avatar baru, tombol utama biru, dan kartu akun yang lebih ringkas.
+- Tampilan dengan avatar baru, tombol utama biru, dan kartu akun yang lebih ringkas.
 - Formulir menampilkan kolom proxy manual saat jenis proxy dipilih. Mode desktop, keyboard, unduhan, dan privasi ada di **Pengaturan lanjutan**.
 - Tombol Kembali di formulir dan impor membuka daftar akun. Setelah isi impor diubah, pengguna perlu memeriksa pratinjau baru sebelum membuat akun.
 - Kartu akun menyembunyikan host yang mungkin berisi token. Mengganti konfigurasi proxy menghapus hasil cek IP lama.
@@ -36,7 +65,7 @@ File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 
 ## Cara mencoba
 
-1. Instal **Muse-Manager-v3.12.1-preview.apk**. Pastikan aplikasi baru tampil sebagai **Muse Manager Uji**.
+1. Instal **Muse-Manager-v3.14-preview.apk**. Pastikan aplikasi baru tampil sebagai **Muse Manager Uji**.
 2. Ketuk **Tambah akun**, isi nama, lalu pilih koneksi langsung atau atur proxy. Gunakan data uji.
 3. Jika menempel proxy, ketuk **Isi dari Tempelan**, periksa hasilnya, lalu simpan.
 4. Untuk beberapa akun sekaligus, pilih **Impor proxy**. Tempel satu proxy per baris, ketuk **Pratinjau**, lalu tinjau duplikat dan kesalahan sebelum menyimpan.
@@ -54,7 +83,7 @@ https://proxy.example:443
 ## Batasan dan privasi
 
 - Enkripsi mencakup daftar akun lokal. Cookie WebView, clipboard, dan file unduhan berada di luar perlindungan ini. Gunakan data sintetis untuk pengujian.
-- Aplikasi meminta izin internet dan status jaringan. Tidak ada izin memasang APK di versi uji.
+- Aplikasi meminta izin internet, status jaringan dan penggunaan autentikasi biometrik. Kamera, mikrofon dan izin memasang pembaruan digunakan sesuai permintaan.
 - Pilih **IP saja** untuk ipify atau **IP dan negara** untuk [Country.is](https://country.is/). Hanya layanan pilihan yang melihat IP koneksi akun. Keduanya memakai HTTPS dan tidak menerima cookie Muse. Proxy HTTP dan SOCKS5 biasa tidak mengenkripsi autentikasi antara perangkat dan server proxy.
 - Jika memilih unduhan langsung, server tujuan dapat melihat alamat IP koneksi langsung. Unduhan file biasa dan file blob/data memakai jalur berbeda.
 - Tes kebocoran dan pengaturan halaman tidak menjamin anonimitas. Dukungan fitur bergantung pada perangkat dan versi Android System WebView.
@@ -87,4 +116,4 @@ Tes integrasi lokal membutuhkan izin membuka socket TCP di 127.0.0.1. Tes ini me
 ./test/loopback.sh
 ```
 
-Pengujian perangkat fisik masih diperlukan untuk login, sesi antarprofil, jaringan proxy asli, pemilih file sistem, transfer file ke dan dari Muse, serta perilaku keyboard.
+Pengujian perangkat fisik masih diperlukan untuk login, sesi antarprofil, jaringan proxy asli, pemilih file sistem, transfer file ke dan dari Muse, perilaku keyboard, kamera, mikrofon dan instalasi pembaruan.

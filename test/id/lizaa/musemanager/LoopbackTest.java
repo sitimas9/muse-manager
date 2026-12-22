@@ -26,7 +26,14 @@ public final class LoopbackTest {
                 return null;
             });
             new Thread(mock, "server-lokal").start();
-            client.run(server.getLocalPort());
+            // Pertahankan kedua penyebab bila server dan klien gagal bersamaan.
+            try {
+                client.run(server.getLocalPort());
+            } catch (Exception | AssertionError failure) {
+                try { mock.get(6, TimeUnit.SECONDS); }
+                catch (Exception other) { failure.addSuppressed(other); }
+                throw failure;
+            }
             mock.get(6, TimeUnit.SECONDS);
             System.out.println("OK  " + name);
         }
