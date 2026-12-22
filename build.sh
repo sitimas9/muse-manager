@@ -10,12 +10,15 @@ SDK=$TOOLS/android-sdk
 BT=$SDK/build-tools/35.0.0
 PLATFORM=$SDK/platforms/android-35
 ANDROID_JAR=$PLATFORM/android.jar
+# Jangan kemas kelas lama bila source dipindah atau dihapus.
+rm -rf build/gen build/classes build/dex build/test-classes
 mkdir -p "$TOOLS/libs" build/gen build/classes build/dex
 
 fetch() { # url dest
   if [ ! -f "$2" ]; then
     echo "Unduh $2"
-    curl -sSL -o "$2" "$1"
+    curl -fsSL --retry 2 -o "$2.part" "$1"
+    mv "$2.part" "$2"
   fi
 }
 
@@ -47,35 +50,47 @@ for a in webkit-1.12.1 core-1.1.0 annotation-experimental-1.4.1; do
 done
 LIBS="$TOOLS/libs/webkit-1.12.1/classes.jar:$TOOLS/libs/core-1.1.0/classes.jar:$TOOLS/libs/annotation-experimental-1.4.1/classes.jar:$TOOLS/libs/annotation-1.8.1.jar"
 
-echo "== tes parser proxy (kredensial sintetis) =="
+echo "== tes lokal (kredensial sintetis) =="
 mkdir -p build/test-classes
 javac -encoding UTF-8 -cp "$ANDROID_JAR" -d build/test-classes \
   src/id/lizaa/musemanager/ProxyParser.java \
   src/id/lizaa/musemanager/BatchImport.java \
   src/id/lizaa/musemanager/UpdateChecker.java \
+  src/id/lizaa/musemanager/Account.java \
+  src/id/lizaa/musemanager/IpChecker.java \
+  src/id/lizaa/musemanager/ProxyTunnel.java \
+  src/id/lizaa/musemanager/Downloader.java \
+  src/id/lizaa/musemanager/UploadFinder.java \
+  src/id/lizaa/musemanager/UploadInjector.java \
+  src/id/lizaa/musemanager/LocalProxyBridge.java \
+  src/id/lizaa/musemanager/VirtualMouse.java \
+  src/id/lizaa/musemanager/KeyboardGuard.java \
+  src/id/lizaa/musemanager/BlobDownloader.java \
+  src/id/lizaa/musemanager/LeakGuard.java \
+  test/id/lizaa/musemanager/OfflineNetworkTest.java \
   test/id/lizaa/musemanager/ProxyParserTest.java
 java -cp "build/test-classes:$ANDROID_JAR" id.lizaa.musemanager.ProxyParserTest
+java -cp "build/test-classes:$ANDROID_JAR" id.lizaa.musemanager.OfflineNetworkTest
 
 echo "== aapt2 compile+link =="
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/app-unsigned.apk \
   -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml \
-  --java build/gen \
+  --custom-package id.lizaa.musemanager --java build/gen \
   --min-sdk-version 26 \
   --target-sdk-version 35 \
-  --version-code 4 \
-  --version-name 3.1 \
+  --version-code 15 \
+  --version-name 3.12-preview \
   build/res.zip
 
 echo "== javac =="
 find src build/gen -name '*.java' > build/sources.txt
-javac -source 11 -target 11 -encoding UTF-8 \
+javac --release 11 -encoding UTF-8 \
   -cp "$ANDROID_JAR:$LIBS" \
   -d build/classes @build/sources.txt
 
 echo "== d8 =="
-rm -rf build/dex && mkdir -p build/dex
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
   $(find build/classes -name '*.class') \
   "$TOOLS/libs/webkit-1.12.1/classes.jar" \
@@ -88,15 +103,15 @@ cp build/app-unsigned.apk build/app-with-dex.apk
 (cd build/dex && zip -q ../app-with-dex.apk classes.dex)
 "$BT/zipalign" -f 4 build/app-with-dex.apk build/app-aligned.apk
 
-if [ ! -f debug.keystore ]; then
-  keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+if [ ! -f preview.keystore ]; then
+  keytool -genkeypair -keystore preview.keystore -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Muse Manager Ours,C=ID"
 fi
-"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
-  --out muse-manager-ours-v3.1.apk build/app-aligned.apk
-"$BT/apksigner" verify --verbose muse-manager-ours-v3.1.apk
+"$BT/apksigner" sign --ks preview.keystore --ks-pass pass:android --key-pass pass:android \
+  --out Muse-Manager-v3.12-preview.apk build/app-aligned.apk
+"$BT/apksigner" verify --verbose Muse-Manager-v3.12-preview.apk
 
 echo "== selesai =="
-ls -lh muse-manager-ours-v3.1.apk
-sha256sum muse-manager-ours-v3.1.apk
+ls -lh Muse-Manager-v3.12-preview.apk
+sha256sum Muse-Manager-v3.12-preview.apk

@@ -1,23 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="id.lizaa.musemanager">
+    package="id.lizaa.musemanager.preview">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Buat fitur update in-app (download APK rilis GitHub lalu install).
-         Pengguna tetap harus menyalakan "Izinkan dari sumber ini" manual. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
-        android:label="Muse Manager"
+        android:label="Muse Manager Uji"
         android:icon="@drawable/ic_launcher"
         android:usesCleartextTraffic="false"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/MuseTheme"
+        android:hardwareAccelerated="true">
 
         <activity
-            android:name=".MainActivity"
+            android:name="id.lizaa.musemanager.MainActivity"
             android:exported="true"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -27,7 +26,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="id.lizaa.musemanager.fileprovider"
+            android:authorities="id.lizaa.musemanager.preview.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

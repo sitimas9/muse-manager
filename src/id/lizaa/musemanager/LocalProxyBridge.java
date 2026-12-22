@@ -14,6 +14,8 @@ import java.util.Base64;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -38,9 +40,24 @@ public class LocalProxyBridge {
     private final String username;
     private final String password;
 
+    // v3.6: terowongan menganggur ditutup paksa. Koneksi basi yang
+    // menggantung (proxy lambat/mati diam-diam) bikin JS halaman ikut
+    // macet; user lapor pemilih file baru instan setelah aplikasi
+    // ditutup-dibuka. Reaper menutup koneksi tanpa aktivitas >90 detik.
+    static final long IDLE_TIMEOUT_MS = 90000;
+    private final Map<Socket, Long> lastActivity = new ConcurrentHashMap<>();
+
     private ServerSocket server;
     private ExecutorService pool;
     private volatile boolean running;
+
+    static boolean isIdle(long lastActivityMs, long nowMs) {
+        return nowMs - lastActivityMs > IDLE_TIMEOUT_MS;
+    }
+
+    private void touch(Socket s) {
+        if (s != null) lastActivity.put(s, System.currentTimeMillis());
+    }
 
     public LocalProxyBridge(String upstreamType, String upstreamHost, int upstreamPort,
                             String username, String password) {
@@ -62,9 +79,14 @@ public class LocalProxyBridge {
             return t;
         });
         running = true;
-        Thread accept = new Thread(this::acceptLoop, "proxy-bridge-accept");
+        ServerSocket listener = server;
+        ExecutorService workers = pool;
+        Thread accept = new Thread(() -> acceptLoop(listener, workers), "proxy-bridge-accept");
         accept.setDaemon(true);
         accept.start();
+        Thread reaper = new Thread(this::reapLoop, "proxy-bridge-reaper");
+        reaper.setDaemon(true);
+        reaper.start();
         return server.getLocalPort();
     }
 
@@ -78,17 +100,37 @@ public class LocalProxyBridge {
             pool.shutdownNow();
             pool = null;
         }
+        for (Socket s : lastActivity.keySet()) closeQuiet(s);
+        lastActivity.clear();
+    }
+
+    /** Tutup koneksi yang menganggur >90 detik (kedua arah diam). */
+    private void reapLoop() {
+        while (running) {
+            try { Thread.sleep(15000); } catch (InterruptedException e) { return; }
+            long now = System.currentTimeMillis();
+            for (Map.Entry<Socket, Long> e : lastActivity.entrySet()) {
+                if (isIdle(e.getValue(), now)) {
+                    lastActivity.remove(e.getKey());
+                    closeQuiet(e.getKey());
+                }
+            }
+        }
     }
 
     public boolean isRunning() {
         return running;
     }
 
-    private void acceptLoop() {
-        while (running) {
+    private void acceptLoop(ServerSocket listener, ExecutorService workers) {
+        while (running && !listener.isClosed()) {
             try {
-                Socket client = server.accept();
-                pool.execute(() -> handle(client));
+                Socket client = listener.accept();
+                try {
+                    workers.execute(() -> handle(client));
+                } catch (java.util.concurrent.RejectedExecutionException stopped) {
+                    closeQuiet(client);
+                }
             } catch (IOException e) {
                 if (running) {
                     // Terus coba terima koneksi berikutnya.
@@ -100,9 +142,13 @@ public class LocalProxyBridge {
 
     private void handle(Socket client) {
         Socket upstream = null;
+        touch(client);
         try {
             client.setSoTimeout(30000);
-            BufferedInputStream cin = new BufferedInputStream(client.getInputStream());
+            client.setTcpNoDelay(true); // v3.2: kurangi latency paket kecil
+            try { client.setReceiveBufferSize(262144); } catch (Exception ignored) {}
+            try { client.setSendBufferSize(262144); } catch (Exception ignored) {}
+            BufferedInputStream cin = new BufferedInputStream(client.getInputStream(), 65536);
             OutputStream cout = client.getOutputStream();
             byte[] head = readHead(cin);
             if (head == null) return;
@@ -116,12 +162,14 @@ public class LocalProxyBridge {
 
             if ("CONNECT".equalsIgnoreCase(method)) {
                 upstream = connectUpstream(target);
+                touch(upstream);
                 cout.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
                 cout.flush();
                 relay(client, cin, upstream);
             } else {
                 // Permintaan HTTP biasa (absolute-form dari WebView).
                 upstream = forwardHttp(method, target, head, cin);
+                touch(upstream);
                 relay(client, cin, upstream);
             }
         } catch (Exception e) {
@@ -133,6 +181,8 @@ public class LocalProxyBridge {
             } catch (Exception ignored) {
             }
         } finally {
+            lastActivity.remove(client);
+            if (upstream != null) lastActivity.remove(upstream);
             closeQuiet(client);
             closeQuiet(upstream);
         }
@@ -176,7 +226,7 @@ public class LocalProxyBridge {
         // setelah header CONNECT tidak ikut ter-buffer dan hilang.
         byte[] respHead = readHead(s.getInputStream());
         String status = respHead == null ? "" : new String(respHead, StandardCharsets.ISO_8859_1).split("\r\n")[0];
-        if (!status.contains(" 200")) {
+        if (!ProxyTunnel.okStatus(status)) {
             closeQuiet(s);
             throw new IOException("Upstream menolak CONNECT: " + status);
         }
@@ -219,9 +269,12 @@ public class LocalProxyBridge {
 
     private Socket dialUpstream() throws IOException {
         Socket s = new Socket();
-        s.connect(new InetSocketAddress(upstreamHost, upstreamPort), 15000);
-        s.setSoTimeout(60000);
+        s.connect(new InetSocketAddress(upstreamHost, upstreamPort), 12000);
+        s.setSoTimeout(45000); // v3.6: keepalive lebih pendek
         s.setTcpNoDelay(true);
+        try { s.setKeepAlive(true); } catch (Exception ignored) {}
+        try { s.setReceiveBufferSize(262144); } catch (Exception ignored) {}
+        try { s.setSendBufferSize(262144); } catch (Exception ignored) {}
         if ("https".equals(upstreamType)) {
             // TLS ke proxy upstream, hostname diverifikasi terhadap host proxy.
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
@@ -229,7 +282,7 @@ public class LocalProxyBridge {
             SSLParameters params = tls.getSSLParameters();
             params.setEndpointIdentificationAlgorithm("HTTPS");
             tls.setSSLParameters(params);
-            tls.setSoTimeout(60000);
+            tls.setSoTimeout(45000);
             tls.startHandshake();
             return tls;
         }
@@ -322,12 +375,19 @@ public class LocalProxyBridge {
     }
 
     private void relay(Socket client, InputStream cin, Socket upstream) throws IOException {
+        // Fase relay: timeout baca dimatikan, reaper idle 90 detik yang
+        // menjaga (aktivitas salah satu arah menyentuh kedua socket,
+        // jadi upload lambat tidak ikut terbunuh).
+        try { client.setSoTimeout(0); } catch (Exception ignored) {}
+        try { upstream.setSoTimeout(0); } catch (Exception ignored) {}
+        touch(client);
+        touch(upstream);
         InputStream uin = upstream.getInputStream();
         OutputStream cout = client.getOutputStream();
         OutputStream uout = upstream.getOutputStream();
         Thread t = new Thread(() -> {
             try {
-                copy(cin, uout);
+                copy(cin, uout, client, upstream);
             } catch (IOException ignored) {
             } finally {
                 try { upstream.shutdownOutput(); } catch (Exception ignored) {}
@@ -335,16 +395,19 @@ public class LocalProxyBridge {
         }, "proxy-bridge-up");
         t.setDaemon(true);
         t.start();
-        copy(uin, cout);
+        copy(uin, cout, upstream, client);
         try { client.shutdownOutput(); } catch (Exception ignored) {}
     }
 
-    private void copy(InputStream in, OutputStream out) throws IOException {
-        byte[] buf = new byte[16384];
+    private void copy(InputStream in, OutputStream out, Socket from, Socket to)
+            throws IOException {
+        byte[] buf = new byte[65536]; // v3.2: buffer relay lebih besar
         int n;
         while ((n = in.read(buf)) != -1) {
             out.write(buf, 0, n);
             out.flush();
+            touch(from);
+            touch(to);
         }
     }
 

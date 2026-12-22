@@ -39,7 +39,7 @@ public class ProxyParser {
 
         /** Ringkasan aman ditampilkan (tanpa password). */
         public String summary() {
-            return type.toUpperCase() + " " + host + ":" + port
+            return type.toUpperCase(java.util.Locale.ROOT) + " • port " + port
                     + (hasAuth() ? " (pakai username/password)" : " (tanpa username/password)");
         }
     }
@@ -48,7 +48,7 @@ public class ProxyParser {
         if (raw == null) throw new IllegalArgumentException("Tempelan kosong.");
         String s = raw.trim();
         if (s.isEmpty()) throw new IllegalArgumentException("Tempelan kosong.");
-        if (s.indexOf(' ') >= 0 || s.indexOf('\t') >= 0 || s.indexOf('\n') >= 0) {
+        if (s.indexOf(' ') >= 0 || s.indexOf('\t') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
             throw new IllegalArgumentException("Tempelan mengandung spasi/baris baru. Tempel satu proxy saja, satu baris.");
         }
 
@@ -56,11 +56,11 @@ public class ProxyParser {
         String rest = s;
         int schemeEnd = s.indexOf("://");
         if (schemeEnd >= 0) {
-            scheme = s.substring(0, schemeEnd).toLowerCase();
+            scheme = s.substring(0, schemeEnd).toLowerCase(java.util.Locale.ROOT);
             rest = s.substring(schemeEnd + 3);
             if (scheme.equals("socks")) scheme = "socks5";
             if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("socks5")) {
-                throw new IllegalArgumentException("Skema \"" + scheme + "\" tidak didukung. Pakai http, https, atau socks5.");
+                throw new IllegalArgumentException("Skema tidak didukung. Pakai http, https, atau socks5.");
             }
             if (rest.isEmpty()) throw new IllegalArgumentException("Setelah skema kosong, host proxy tidak ada.");
         }
@@ -103,7 +103,7 @@ public class ProxyParser {
             if (tail.startsWith(":") && tail.length() > 1) {
                 port = parsePort(tail.substring(1));
             } else if (!tail.isEmpty()) {
-                throw new IllegalArgumentException("Format setelah alamat IPv6 tidak dikenali: \"" + tail + "\"");
+                throw new IllegalArgumentException("Format setelah alamat IPv6 tidak dikenali.");
             }
         } else {
             String[] parts = hostPort.split(":", -1);
@@ -136,19 +136,19 @@ public class ProxyParser {
 
         if (port < 0) {
             if (scheme == null) {
-                throw new IllegalArgumentException("Port tidak ada. Tulis host:port, mis. " + host + ":8080.");
+                throw new IllegalArgumentException("Port tidak ada. Tulis host:port, mis. host:8080.");
             }
             port = scheme.equals("https") ? 443 : scheme.equals("socks5") ? 1080 : 80;
-            r.note = "Port tidak ditulis, dipakai port bawaan " + port + " untuk " + scheme.toUpperCase() + ".";
+            r.note = "Port tidak ditulis, dipakai port bawaan " + port + " untuk " + scheme.toUpperCase(java.util.Locale.ROOT) + ".";
         }
         r.port = port;
 
         if (scheme != null) {
             r.type = scheme;
-            if (r.note == null) r.note = "Jenis " + scheme.toUpperCase() + " dari skema tempelan.";
+            if (r.note == null) r.note = "Jenis " + scheme.toUpperCase(java.util.Locale.ROOT) + " dari skema tempelan.";
         } else {
             r.type = inferType(port);
-            r.note = "Tidak ada skema, jenis ditebak " + r.type.toUpperCase() + " dari port " + port
+            r.note = "Tidak ada skema, jenis ditebak " + r.type.toUpperCase(java.util.Locale.ROOT) + " dari port " + port
                     + ". Kalau salah, ubah manual di pilihan Jenis proxy sebelum Simpan.";
         }
         return r;
@@ -161,15 +161,15 @@ public class ProxyParser {
 
     private static int parsePort(String s) {
         if (s == null || s.isEmpty() || !isNumeric(s)) {
-            throw new IllegalArgumentException("Port \"" + s + "\" bukan angka.");
+            throw new IllegalArgumentException("Port harus berupa angka.");
         }
         int p;
         try {
             p = Integer.parseInt(s);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Port \"" + s + "\" bukan angka yang valid.");
+            throw new IllegalArgumentException("Port bukan angka yang valid.");
         }
-        if (p < 1 || p > 65535) throw new IllegalArgumentException("Port " + p + " di luar rentang 1-65535.");
+        if (p < 1 || p > 65535) throw new IllegalArgumentException("Port di luar rentang 1-65535.");
         return p;
     }
 
@@ -196,7 +196,9 @@ public class ProxyParser {
                     continue;
                 }
             }
-            byte[] b = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            int codePoint = s.codePointAt(i);
+            byte[] b = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
+            i += Character.charCount(codePoint) - 1;
             bytes.write(b, 0, b.length);
         }
         return new String(bytes.toByteArray(), StandardCharsets.UTF_8);

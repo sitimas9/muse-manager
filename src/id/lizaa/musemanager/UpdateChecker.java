@@ -39,7 +39,7 @@ public class UpdateChecker {
         conn.setConnectTimeout(TIMEOUT_MS);
         conn.setReadTimeout(TIMEOUT_MS);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "MuseManagerOurs/3.1");
+        conn.setRequestProperty("User-Agent", "MuseManagerOurs/3.4");
         conn.setInstanceFollowRedirects(true);
         int code = conn.getResponseCode();
         if (code != 200) {

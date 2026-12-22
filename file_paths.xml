@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <!-- APK update yang diunduh ke cache aplikasi, dibagikan ke installer -->
-    <cache-path name="update" path="update/" />
-</paths>

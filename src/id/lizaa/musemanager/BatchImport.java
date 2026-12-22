@@ -32,7 +32,7 @@ public class BatchImport {
 
     /** Kunci duplikat: host (huruf kecil) + port + username. */
     public static String dedupeKey(String host, int port, String username) {
-        return (host == null ? "" : host.trim().toLowerCase()) + ":" + port
+        return (host == null ? "" : host.trim().toLowerCase(java.util.Locale.ROOT)) + ":" + port
                 + "|" + (username == null ? "" : username);
     }
 

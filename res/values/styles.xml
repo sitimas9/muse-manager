@@ -1,0 +1,10 @@
+<resources>
+    <style name="MuseTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#155CD6</item>
+        <item name="android:windowBackground">#FAFBFD</item>
+        <item name="android:statusBarColor">#FAFBFD</item>
+        <item name="android:navigationBarColor">#EDF4FF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>
