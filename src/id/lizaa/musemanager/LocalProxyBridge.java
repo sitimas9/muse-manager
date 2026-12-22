@@ -175,7 +175,7 @@ public class LocalProxyBridge {
         } catch (Exception e) {
             try {
                 String msg = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n"
-                        + "Proxy gagal: " + e.getMessage();
+                        + "Koneksi proxy gagal.";
                 client.getOutputStream().write(msg.getBytes(StandardCharsets.ISO_8859_1));
                 client.getOutputStream().flush();
             } catch (Exception ignored) {

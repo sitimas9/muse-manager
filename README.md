@@ -1,4 +1,4 @@
-# Muse Manager 3.12 Preview
+# Muse Manager 3.12.1 Preview
 
 Aplikasi Android untuk membuka [muse.ai](https://muse.ai) lewat WebView. Versi uji ini memakai source v3.11 dan bisa dipasang berdampingan dengan Muse Manager yang sudah ada.
 
@@ -15,6 +15,14 @@ Pemeriksaan otomatis dan instalasi pembaruan utama dinonaktifkan untuk versi uji
 Untuk menghapus versi uji, pilih **Muse Manager Uji** di pengaturan aplikasi Android.
 File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 
+## Patch privasi 3.12.1
+
+- Versi ini dapat memperbarui 3.12 Preview bila ditandatangani dengan kunci uji yang sama. Daftar akun lama di penyimpanan versi uji dimigrasikan saat aplikasi dibuka. Jangan hapus data aplikasi bila kunci tidak tersedia.
+- Daftar akun termasuk kata sandi proxy dienkripsi dengan AES-GCM. Kunci dibuat di [Android Keystore](https://developer.android.com/privacy-and-security/keystore). Jika data atau kunci tidak dapat dibaca, penyimpanan diblokir untuk mencegah penimpaan.
+- Formulir akun dan impor mengaktifkan [FLAG_SECURE](https://developer.android.com/security/fraud-prevention/activities), menonaktifkan autofill formulir, dan meminta keyboard agar tidak mempelajari isian. Perilaku aktual bergantung pada Android dan keyboard.
+- Pemilih file terikat pada halaman dan akun yang membukanya. Setelah navigasi, pilih ulang file di halaman tujuan. File tidak disuntikkan ulang secara otomatis.
+- Cek IP dan Tes Kebocoran meminta pilihan layanan sebelum membuat koneksi. Panel membedakan status skrip di halaman dari hasil pengukuran jaringan.
+
 ## Perubahan
 
 - Tampilan terang dengan avatar baru, tombol utama biru, dan kartu akun yang lebih ringkas.
@@ -23,12 +31,12 @@ File yang sudah disimpan di folder Downloads publik dapat tetap ada.
 - Kartu akun menyembunyikan host yang mungkin berisi token. Mengganti konfigurasi proxy menghapus hasil cek IP lama.
 - Toolbar WebView menyediakan tombol kembali, upload, muat ulang, dan menu ⋮ untuk beranda, Cek IP, mouse, keyboard, dan opsi lain.
 - Pemilihan profil dan pengaturan koneksi selesai sebelum halaman dibuka. Pada WebView tanpa dukungan multiprofil, aplikasi menunggu penghapusan cookie sebelum memuat halaman baru.
-- Unduhan mengambil cookie dari profil aktif. Saat tujuan berubah protokol, host, atau port, cookie asal tidak dikirim ke tujuan baru.
+- Unduhan mengambil cookie dari profil aktif. Cookie hanya disertakan pada URL HTTPS awal. Pengalihan tidak mewarisi cookie. Unduhan melalui HTTP diblokir dari WebView.
 - Dukungan inset sistem untuk Android 8–10 dan penyesuaian toolbar untuk layar kecil.
 
 ## Cara mencoba
 
-1. Instal **Muse-Manager-v3.12-preview.apk**. Pastikan aplikasi baru tampil sebagai **Muse Manager Uji**.
+1. Instal **Muse-Manager-v3.12.1-preview.apk**. Pastikan aplikasi baru tampil sebagai **Muse Manager Uji**.
 2. Ketuk **Tambah akun**, isi nama, lalu pilih koneksi langsung atau atur proxy. Gunakan data uji.
 3. Jika menempel proxy, ketuk **Isi dari Tempelan**, periksa hasilnya, lalu simpan.
 4. Untuk beberapa akun sekaligus, pilih **Impor proxy**. Tempel satu proxy per baris, ketuk **Pratinjau**, lalu tinjau duplikat dan kesalahan sebelum menyimpan.
@@ -45,9 +53,9 @@ https://proxy.example:443
 
 ## Batasan dan privasi
 
-- Data akun dan kata sandi proxy disimpan dalam SharedPreferences lokal tanpa enkripsi tambahan. Jangan gunakan akun utama untuk pengujian.
+- Enkripsi mencakup daftar akun lokal. Cookie WebView, clipboard, dan file unduhan berada di luar perlindungan ini. Gunakan data sintetis untuk pengujian.
 - Aplikasi meminta izin internet dan status jaringan. Tidak ada izin memasang APK di versi uji.
-- Cek IP menghubungi api.ipify.org lewat HTTPS, lalu ip-api.com lewat HTTP untuk negara. Pencarian negara dapat gagal meskipun pemeriksaan IP berhasil.
+- Pilih **IP saja** untuk ipify atau **IP dan negara** untuk [Country.is](https://country.is/). Hanya layanan pilihan yang melihat IP koneksi akun. Keduanya memakai HTTPS dan tidak menerima cookie Muse. Proxy HTTP dan SOCKS5 biasa tidak mengenkripsi autentikasi antara perangkat dan server proxy.
 - Jika memilih unduhan langsung, server tujuan dapat melihat alamat IP koneksi langsung. Unduhan file biasa dan file blob/data memakai jalur berbeda.
 - Tes kebocoran dan pengaturan halaman tidak menjamin anonimitas. Dukungan fitur bergantung pada perangkat dan versi Android System WebView.
 - Aplikasi ini merupakan pengelola WebView independen. Gunakan sesuai ketentuan layanan dan hak akses akun.
@@ -71,7 +79,7 @@ Tes UI opsional memerlukan hasil build di atas. Saat pertama dijalankan, skrip m
 ./test/ui/run.sh
 ```
 
-Tes menjalankan Activity dengan simulasi API 26 dan 35 serta menyimpan screenshot di `build/ui/screens/`. WebView simulasi tidak melakukan login ke Muse.
+Tes menjalankan Activity dengan simulasi API 26 dan 35 serta menyimpan screenshot di `build/ui/screens/`. WebView simulasi tidak melakukan login ke Muse. Tes enkripsi menjalankan AES-GCM dengan kunci sementara di JVM. Integrasi Android Keystore tetap perlu diperiksa pada perangkat.
 
 Tes integrasi lokal membutuhkan izin membuka socket TCP di 127.0.0.1. Tes ini memakai server tiruan lokal.
 

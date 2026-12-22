@@ -1,6 +1,11 @@
 package id.lizaa.musemanager;
 
 import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import javax.crypto.SecretKey;
+import javax.crypto.KeyGenerator;
 import android.widget.PopupMenu;
 import android.widget.CompoundButton;
 import android.graphics.Bitmap;
@@ -32,9 +37,24 @@ public class MuseUiTest {
     private MainActivity app;
     private AccountStore store;
 
+    // Robolectric tidak menyediakan Android Keystore. Kunci ephemeral hanya untuk JVM tes.
+    public static class TestActivity extends MainActivity {
+        private SecretKey key;
+        @Override AccountStore openStore() {
+            return new AccountStore(this, create -> {
+                if (key == null && create) {
+                    KeyGenerator generator = KeyGenerator.getInstance("AES");
+                    generator.init(256);
+                    key = generator.generateKey();
+                }
+                return key;
+            });
+        }
+    }
+
     @Before public void launch() {
-        app = Robolectric.buildActivity(MainActivity.class).setup().get();
-        store = new AccountStore(app);
+        app = Robolectric.buildActivity(TestActivity.class).setup().get();
+        store = app.openStore();
         assertEquals("id.lizaa.musemanager.preview", app.getPackageName());
     }
 
@@ -239,5 +259,154 @@ public class MuseUiTest {
         assertEquals("3.11", release.version);
         assertEquals(123, release.apkSize);
         assertNull(UpdateChecker.parseRelease("{\"tag_name\":\"v3.11\",\"assets\":[]}"));
+    }
+
+    private SharedPreferences prefs() {
+        return app.getSharedPreferences("akun", 0);
+    }
+
+    private Account fixture() {
+        Account a = new Account();
+        a.name = "SYNTHETIC_ACCOUNT";
+        a.proxyType = "https";
+        a.host = "token-test.example";
+        a.port = 443;
+        a.username = "SYNTHETIC_USER";
+        a.password = "SYNTHETIC_PASSWORD";
+        a.lastIp = "192.0.2.44";
+        return a;
+    }
+
+    @Test public void migratesLegacyAccountAndRemovesPlaintext() throws Exception {
+        Account a = fixture();
+        String legacy = new org.json.JSONArray().put(a.toJson()).toString();
+        prefs().edit().putString("daftar_akun_json", legacy).commit();
+        assertEquals(a.profileName(), store.load().get(0).profileName());
+        assertFalse(prefs().contains("daftar_akun_json"));
+        String encoded = prefs().getString("akun_gcm_v1", null);
+        assertNotNull(encoded);
+        String raw = new String(java.util.Base64.getDecoder().decode(encoded),
+                java.nio.charset.StandardCharsets.ISO_8859_1);
+        for (String secret : new String[]{a.name, a.host, a.username, a.password, a.lastIp}) {
+            assertFalse(raw.contains(secret));
+            assertFalse(prefs().getAll().toString().contains(secret));
+        }
+        assertEquals(a.password, app.openStore().load().get(0).password);
+        assertTrue(store.save(java.util.Collections.singletonList(a)));
+        assertNotEquals(encoded, prefs().getString("akun_gcm_v1", null));
+    }
+
+    @Test public void missingKeyDoesNotOverwriteAccounts() {
+        store.load();
+        assertTrue(store.save(java.util.Collections.singletonList(fixture())));
+        String record = prefs().getString("akun_gcm_v1", null);
+        AccountStore locked = new AccountStore(app, create -> {
+            assertFalse(create);
+            throw new java.security.KeyStoreException();
+        });
+        assertThrows(IllegalStateException.class, locked::load);
+        assertFalse(locked.save(new java.util.ArrayList<>()));
+        assertEquals(record, prefs().getString("akun_gcm_v1", null));
+    }
+
+    @Test public void noFallbackAfterStorageDamage() {
+        store.load();
+        assertTrue(store.save(java.util.Collections.singletonList(fixture())));
+        prefs().edit().putString("akun_gcm_v1", "rusak").putString("daftar_akun_json", "[]").commit();
+        assertThrows(IllegalStateException.class, store::load);
+        assertFalse(store.save(new java.util.ArrayList<>()));
+        assertEquals("rusak", prefs().getString("akun_gcm_v1", null));
+    }
+
+    @Test public void migrationFailureKeepsOriginalData() throws Exception {
+        AccountStore locked = new AccountStore(app, create -> { throw new java.security.KeyStoreException(); });
+        String legacy = new org.json.JSONArray().put(fixture().toJson()).toString();
+        prefs().edit().putString("daftar_akun_json", legacy).commit();
+        assertThrows(IllegalStateException.class, locked::load);
+        assertEquals(legacy, prefs().getString("daftar_akun_json", null));
+        assertFalse(prefs().contains("akun_gcm_v1"));
+    }
+
+    @Test public void formsProtectSensitiveFields() {
+        tap("＋ Tambah akun");
+        int secure = WindowManager.LayoutParams.FLAG_SECURE;
+        assertEquals(secure, app.getWindow().getAttributes().flags & secure);
+        EditText paste = (EditText) get("user:pass@host:8080");
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, paste.getImportantForAutofill());
+        assertFalse(paste.isSaveEnabled());
+        assertNotEquals(0, paste.getImeOptions() & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        tap("Batal");
+        assertEquals(0, app.getWindow().getAttributes().flags & secure);
+        tap("Impor proxy");
+        assertEquals(secure, app.getWindow().getAttributes().flags & secure);
+    }
+
+    @Test public void uploadOnlyAcceptsProviderContent() {
+        assertTrue(app.safeSelectedFile(android.net.Uri.parse("content://documents.example/image/17")));
+        assertFalse(app.safeSelectedFile(android.net.Uri.parse("file:///tmp/test")));
+        assertFalse(app.safeSelectedFile(android.net.Uri.parse("content://" + app.getPackageName()
+                + ".fileprovider/update/example.apk")));
+        assertFalse(app.safeSelectedFile(android.net.Uri.parse("https://example.com")));
+        assertFalse(app.safeSelectedFile(null));
+    }
+
+    @Test public void diagnosticsAskBeforeContactingService() {
+        tap("＋ Tambah akun");
+        get("Misalnya, Studio").setText("Pribadi");
+        tap("Simpan");
+        tap("Cek IP");
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("IP saja", dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        assertEquals("IP dan negara", dialog.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        assertEquals("", store.load().get(0).lastIp);
+        choose("Pribadi", 5);
+        assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+        ShadowAlertDialog.getLatestAlertDialog().dismiss();
+    }
+
+    @Test public void absentProbeCannotClaimWebRtcProtection() {
+        app.showLeakResult(fixture(), null, "tidak tersedia", null, false);
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        String report = ((TextView) dialog.findViewById(android.R.id.message)).getText().toString();
+        assertTrue(report.contains("WebRTC belum diuji"));
+        assertFalse(report.contains("WebRTC: diblokir"));
+        assertFalse(report.contains("SYNTHETIC_PASSWORD"));
+        assertFalse(report.contains("token-test.example"));
+        dialog.dismiss();
+    }
+
+    @Test public void filePickerResultIsBoundToOriginalPage() {
+        tap("＋ Tambah akun");
+        get("Misalnya, Studio").setText("Studio");
+        tap("Simpan");
+        tap("Buka Muse");
+        get("Menu halaman");
+        android.webkit.WebView web = org.robolectric.util.ReflectionHelpers.getField(app, "webView");
+        // Simulasikan callback penghapusan cookie yang tidak tersedia di WebView tiruan.
+        org.robolectric.util.ReflectionHelpers.setField(app, "routeReady", true);
+        web.loadUrl("https://muse.ai/library/files");
+        android.webkit.WebChromeClient.FileChooserParams params =
+                new android.webkit.WebChromeClient.FileChooserParams() {
+            public int getMode() { return MODE_OPEN; }
+            public String[] getAcceptTypes() { return new String[]{"image/png"}; }
+            public boolean isCaptureEnabled() { return false; }
+            public CharSequence getTitle() { return null; }
+            public String getFilenameHint() { return null; }
+            public android.content.Intent createIntent() { return new android.content.Intent(); }
+        };
+        android.net.Uri file = android.net.Uri.parse("content://documents.example/image/17");
+        for (boolean reload : new boolean[]{false, true}) {
+            java.util.List<android.net.Uri[]> results = new java.util.ArrayList<>();
+            assertTrue(shadowOf(web).getWebChromeClient().onShowFileChooser(web, results::add, params));
+            int code = shadowOf(app).getNextStartedActivityForResult().requestCode;
+            if (reload) shadowOf(web).getWebViewClient().onPageStarted(web, web.getUrl(), null);
+            android.content.Intent result = new android.content.Intent().setData(file);
+            app.onActivityResult(code, android.app.Activity.RESULT_OK, result);
+            assertEquals(1, results.size());
+            if (reload) assertNull(results.get(0));
+            else assertArrayEquals(new android.net.Uri[]{file}, results.get(0));
+        }
+        tap("Kembali ke daftar akun");
     }
 }

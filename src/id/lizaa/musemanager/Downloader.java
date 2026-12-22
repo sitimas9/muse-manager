@@ -18,8 +18,7 @@ import java.util.Map;
  * IP asli + cookie sesi bocor ke host unduhan. Di sini koneksi dibuat
  * manual di atas ProxyTunnel yang sama dengan Cek IP:
  * - Cookie + User-Agent hanya dikirim di dalam terowongan.
- * - Redirect diikuti maks. 5x, terowongan baru per hop; Cookie DIBUANG
- *   bila host redirect beda dari host asal.
+ * - Cookie hanya untuk URL HTTPS awal. Redirect tidak mewarisi cookie.
  * - Fail-closed: proxy terkonfigurasi tapi terowongan gagal = unduhan
  *   batal dengan error, TIDAK PERNAH jatuh ke koneksi langsung.
  *
@@ -83,8 +82,7 @@ public class Downloader {
                 if (https) {
                     conn = ProxyTunnel.wrapTls(tunnel, host, port, READ_TIMEOUT_MS);
                 }
-                boolean sendCookie = cookie != null && !cookie.isEmpty()
-                        && !shouldStripCookie(origin, current);
+                boolean sendCookie = allowCookie(origin, current, hop);
                 writeRequest(conn.getOutputStream(), current, host, port, https,
                         sendCookie ? cookie : null, userAgent);
                 InputStream in = conn.getInputStream();
@@ -148,6 +146,12 @@ public class Downloader {
 
     // ---------------------------------------------------------------- logika murni (dites)
 
+    /** Cookie WebView terikat pada URL awal, termasuk path. */
+    static boolean allowCookie(URI origin, URI target, int hop) {
+        return hop == 0 && !shouldStripCookie(origin, target) && "https".equalsIgnoreCase(target.getScheme())
+                && target.getHost() != null && target.getRawUserInfo() == null;
+    }
+
     /** Cookie hanya boleh ke host asal; host beda = buang. */
     static boolean shouldStripCookie(String originHost, String targetHost) {
         if (originHost == null || targetHost == null) return true;
@@ -166,9 +170,12 @@ public class Downloader {
     static URI resolveRedirect(URI base, String location) throws IOException {
         try {
             URI resolved = base.resolve(location.trim());
+            if ("https".equalsIgnoreCase(base.getScheme()) && !"https".equalsIgnoreCase(resolved.getScheme())) {
+                throw new IOException("Pengalihan ke koneksi tidak aman dibatalkan");
+            }
             return parseHttpUri(resolved.toString());
         } catch (IllegalArgumentException e) {
-            throw new IOException("Tujuan redirect tidak valid: " + location);
+            throw new IOException("Tujuan redirect tidak valid");
         }
     }
 
@@ -179,6 +186,7 @@ public class Downloader {
         } catch (Exception e) {
             throw new IOException("URL unduhan tidak valid");
         }
+        if (uri.getRawUserInfo() != null) throw new IOException("Kredensial dalam URL tidak diizinkan");
         String scheme = uri.getScheme();
         if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
             throw new IOException("Skema URL tidak didukung: " + scheme);
@@ -367,9 +375,16 @@ public class Downloader {
 
     // ---------------------------------------------------------------- HTTP manual
 
-    private static void writeRequest(OutputStream out, URI uri, String host, int port,
+    private static boolean unsafeHeader(String value) {
+        return value != null && (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0);
+    }
+
+    static void writeRequest(OutputStream out, URI uri, String host, int port,
                                      boolean https, String cookie, String userAgent)
             throws IOException {
+        if (unsafeHeader(cookie) || unsafeHeader(userAgent)) {
+            throw new IOException("Header unduhan tidak valid");
+        }
         String path = uri.getRawPath();
         if (path == null || path.isEmpty()) path = "/";
         if (uri.getRawQuery() != null) path += "?" + uri.getRawQuery();
@@ -383,7 +398,7 @@ public class Downloader {
                 ? "MuseManagerOurs/3.4" : userAgent).append("\r\n");
         req.append("Accept: */*\r\n");
         req.append("Accept-Encoding: identity\r\n");
-        if (cookie != null && !cookie.isEmpty()) {
+        if (https && cookie != null && !cookie.isEmpty()) {
             req.append("Cookie: ").append(cookie).append("\r\n");
         }
         req.append("Connection: close\r\n\r\n");

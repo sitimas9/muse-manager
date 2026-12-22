@@ -9,16 +9,7 @@ import java.nio.charset.StandardCharsets;
 
 import javax.net.ssl.SSLSocket;
 
-/**
- * Cek IP keluar + negara lewat proxy akun (atau langsung bila tanpa proxy).
- * Endpoint eksternal: https://api.ipify.org?format=json (IP), lalu
- * http://ip-api.com/json/<ip> (negara) — keduanya lewat terowongan
- * proxy yang sama, fail-closed: tidak pernah diam-diam langsung.
- *
- * Terowongan proxy-nya dari ProxyTunnel (dipakai bersama Downloader).
- *
- * Panggil dari background thread.
- */
+/** Cek IP menggunakan satu layanan HTTPS pilihan pengguna, selalu melalui rute akun. */
 public class IpChecker {
     private static final int TIMEOUT_MS = 10000; // v3.2: lebih ketat, gagal lebih cepat
 
@@ -33,44 +24,35 @@ public class IpChecker {
         public long elapsedMs;
     }
 
-    /**
-     * IP keluar + negara. Kegagalan lookup negara TIDAK menggagalkan
-     * cek IP: negara dikembalikan null + countryError terisi.
-     */
-    public static Result checkExitIpAndCountry(Account a) throws Exception {
+    static Result check(Account a, boolean includeCountry) throws Exception {
         long started = System.nanoTime();
-        Result r = new Result();
-        r.ip = checkExitIp(a);
-        try {
-            String[] c = checkCountry(a, r.ip);
-            r.country = c[0];
-            r.countryCode = c[1];
-        } catch (Exception e) {
-            r.countryError = e.getMessage();
+        Result r;
+        if (includeCountry) {
+            r = parseCountryResponse(httpsGet(a, "api.country.is", "/"));
+        } else {
+            r = new Result();
+            r.ip = checkExitIp(a);
+            r.countryError = "tidak diminta";
         }
         r.elapsedMs = (System.nanoTime() - started) / 1_000_000L;
         return r;
     }
 
     public static String checkExitIp(Account a) throws Exception {
-        String body = httpsGet(a, "api.ipify.org", "/?format=json");
-        return parseIp(body);
+        return parseIp(httpsGet(a, "api.ipify.org", "/?format=json"));
     }
 
-    /** @return {negara, kodeNegara} dari ip-api.com lewat proxy yang sama. */
-    private static String[] checkCountry(Account a, String ip) throws Exception {
-        // ip-api gratis hanya HTTP; tetap lewat terowongan proxy akun
-        // (CONNECT ip-api.com:80), tidak pernah koneksi langsung diam-diam.
-        String path = "/json/" + ip + "?fields=status,message,country,countryCode";
-        String body = httpGet(a, "ip-api.com", 80, path);
-        String status = jsonString(body, "status");
-        if (!"success".equals(status)) {
-            String msg = jsonString(body, "message");
-            throw new IOException("ip-api menolak: " + (msg == null ? status : msg));
+    static Result parseCountryResponse(String body) throws IOException {
+        Result r = new Result();
+        r.ip = parseIp(body);
+        String code = jsonString(body, "country");
+        if (code != null && code.matches("[A-Z]{2}")) {
+            r.countryCode = code;
+            r.country = new java.util.Locale("", code).getDisplayCountry(new java.util.Locale("id"));
+        } else {
+            r.countryError = "negara tidak tersedia";
         }
-        String country = jsonString(body, "country");
-        if (country == null) throw new IOException("ip-api tidak mengembalikan negara");
-        return new String[]{country, jsonString(body, "countryCode")};
+        return r;
     }
 
     /** GET https://host/path lewat proxy akun; balasan body saja. */
@@ -82,21 +64,10 @@ public class IpChecker {
         }
     }
 
-    /** GET http://host:port/path lewat proxy akun; balasan body saja. */
-    private static String httpGet(Account a, String host, int port, String path) throws Exception {
-        Socket tunnel = ProxyTunnel.open(a, host, port, TIMEOUT_MS);
-        try {
-            writeGet(tunnel.getOutputStream(), host, path);
-            return readHttpResponse(tunnel.getInputStream(), host);
-        } finally {
-            ProxyTunnel.closeQuiet(tunnel);
-        }
-    }
-
-    private static void writeGet(OutputStream out, String host, String path) throws IOException {
+    static void writeGet(OutputStream out, String host, String path) throws IOException {
         String req = "GET " + path + " HTTP/1.1\r\n"
                 + "Host: " + host + "\r\n"
-                + "User-Agent: MuseManagerOurs/3.4\r\n"
+                + "User-Agent: MuseManager/3.12.1\r\n"
                 + "Accept: application/json\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(req.getBytes(StandardCharsets.ISO_8859_1));
@@ -166,9 +137,24 @@ public class IpChecker {
         return buf.toByteArray();
     }
 
-    private static String parseIp(String body) {
+    private static String parseIp(String body) throws IOException {
         String ip = jsonString(body, "ip");
-        return ip != null ? ip : body.trim();
+        if (ip == null || ip.length() > 45 || !ip.matches("[0-9a-fA-F:.]+")) {
+            throw new IOException("Balasan IP tidak valid");
+        }
+        if (ip.contains(":")) {
+            // Tanda titik dua memastikan input berupa alamat numerik, tanpa lookup DNS.
+            java.net.InetAddress.getByName(ip);
+        } else {
+            String[] octets = ip.split("[.]", -1);
+            if (octets.length != 4) throw new IOException("Alamat IPv4 tidak valid");
+            for (String octet : octets) {
+                if (!octet.matches("[0-9]{1,3}") || Integer.parseInt(octet) > 255) {
+                    throw new IOException("Alamat IPv4 tidak valid");
+                }
+            }
+        }
+        return ip;
     }
 
     /** Ambil nilai string JSON sederhana: "key":"nilai" (tanpa escape rumit). */

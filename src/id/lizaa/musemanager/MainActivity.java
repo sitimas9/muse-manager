@@ -89,13 +89,11 @@ import java.util.concurrent.Executor;
  */
 public class MainActivity extends Activity {
     private static final String HOME_URL = "https://muse.ai";
-    private static final String CURRENT_VERSION = "3.12-preview";
+    private static final String CURRENT_VERSION = "3.12.1-preview";
     // UA Chrome desktop buat Mode desktop (v3.3): layout muse.ai versi
     // layar lebar, mis. edit File sistem yang sempit di tampilan mobile.
     private static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final int REQ_FILE_CHOOSER = 1001;
-    private static final int REQ_UPLOAD_PICKER = 1002;
     private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
     private static final int BG = 0xFFFAFBFD;
     private static final int CARD = Color.WHITE;
@@ -123,10 +121,24 @@ public class MainActivity extends Activity {
     // Akun yang sudah dikasih hint Mode desktop di File sistem (v3.5),
     // sekali per sesi aplikasi per akun.
     private final Set<String> libraryHinted = new HashSet<>();
-    // v3.6: file terpilih yang belum ketemu input-nya di halaman,
-    // dicoba lagi begitu halaman selesai dimuat.
-    private List<Uri> pendingUploadUris;
-    private Account pendingUploadAccount;
+    private int pageGeneration;
+    private int nextPickerCode = 1000;
+    private UploadRequest pendingPicker;
+
+    private final class UploadRequest {
+        final WebView owner = webView;
+        final Account account = activeAccount;
+        final int generation = pageGeneration;
+        final String url = owner.getUrl();
+        final int code = nextPickerCode++ & 0xFFFF;
+
+        boolean current() {
+            return owner == webView && account == activeAccount && routeReady && !loadFailed
+                    && generation == pageGeneration && UploadFinder.isMuseUrl(url)
+                    && url.equals(owner.getUrl());
+        }
+    }
+
     // v3.6: halaman >10 menit tanpa navigasi = hint Reload (tanpa
     // auto-reload, draf chat jangan sampai hilang).
     private long lastNavigationMs;
@@ -160,10 +172,36 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        store = new AccountStore(this);
-        accounts = store.load();
+        store = openStore();
+        try {
+            accounts = store.load();
+        } catch (IllegalStateException unavailable) {
+            storageError();
+            return;
+        }
         showAccountList();
         if (!isPreview()) maybeAutoUpdateCheck();
+    }
+
+    AccountStore openStore() {
+        return new AccountStore(this);
+    }
+
+    private boolean saveAccounts() {
+        if (store.save(accounts)) return true;
+        storageError();
+        return false;
+    }
+
+    private void storageError() {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Penyimpanan akun tidak tersedia")
+                .setMessage("Akun tidak dapat dibuka atau disimpan dengan aman. "
+                        + "Tutup aplikasi lalu coba lagi. Jangan hapus data aplikasi.")
+                .setCancelable(false)
+                .setPositiveButton("Tutup", (dialog, which) -> finish())
+                .show();
     }
 
     @Override
@@ -214,7 +252,7 @@ public class MainActivity extends Activity {
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout header = row();
-        TextView badge = text(isPreview() ? "Versi uji 3.12" : "v" + CURRENT_VERSION, 12, ACCENT, true);
+        TextView badge = text(isPreview() ? "Versi uji 3.12.1" : "v" + CURRENT_VERSION, 12, ACCENT, true);
         badge.setPadding(dp(12), dp(7), dp(12), dp(7));
         badge.setBackground(rounded(0xFFE6F0FF, 20));
         header.addView(badge);
@@ -260,12 +298,13 @@ public class MainActivity extends Activity {
             actions.addView(addAction(), weighted(1.25f));
             page.addView(actions);
         }
-        TextView note = text("Kata sandi proxy tersimpan di perangkat ini tanpa enkripsi.", 12, MUTED, false);
+        TextView note = text("Data akun dienkripsi di perangkat ini.", 12, MUTED, false);
         note.setGravity(Gravity.CENTER);
         note.setPadding(dp(12), dp(6), dp(12), dp(4));
         root.addView(note);
         applyInsets(page, 0, 0);
         setContentView(page);
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     private boolean isPreview() {
@@ -339,7 +378,7 @@ public class MainActivity extends Activity {
         Button open = primary("Buka Muse");
         open.setOnClickListener(v -> openAccount(a));
         Button check = button("Cek IP");
-        check.setOnClickListener(v -> cekIp(a, null));
+        check.setOnClickListener(v -> chooseIpCheck(a, null, false));
         controls.addView(open, weighted(1.4f));
         controls.addView(new View(this), dp(8), 1);
         controls.addView(check, weighted(1));
@@ -359,7 +398,7 @@ public class MainActivity extends Activity {
                 case 1: showEditForm(a); return true;
                 case 2: duplicateAccount(a); return true;
                 case 3: confirmClearSession(a); return true;
-                case 5: leakTest(a); return true;
+                case 5: chooseIpCheck(a, null, true); return true;
                 case 4: confirmDeleteAccount(a); return true;
                 default: return false;
             }
@@ -374,7 +413,7 @@ public class MainActivity extends Activity {
                         + "Sesi loginnya di WebView tidak ikut terhapus otomatis.")
                 .setPositiveButton("Hapus", (d, w) -> {
                     accounts.remove(a);
-                    store.save(accounts);
+                    if (!saveAccounts()) return;
                     showAccountList();
                 })
                 .setNegativeButton("Batal", null)
@@ -389,6 +428,7 @@ public class MainActivity extends Activity {
         Account a = isNew ? new Account() : existing.copy();
 
         editing = true;
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout root = column();
         root.setBackgroundColor(BG);
         root.setPadding(dp(16), dp(18), dp(16), dp(24));
@@ -472,6 +512,9 @@ public class MainActivity extends Activity {
         });
         passRow.addView(showPass);
         manual.addView(passRow);
+        TextView authNotice = text("Kata sandi ke proxy HTTP dan SOCKS5 biasa dikirim tanpa "
+                + "enkripsi. Gunakan proxy HTTPS bila tersedia.", 13, MUTED, false);
+        manual.addView(authNotice);
 
         LinearLayout options = column();
         options.setVisibility(View.GONE);
@@ -505,9 +548,9 @@ public class MainActivity extends Activity {
         alwaysProxy.setChecked(a.downloadAlwaysProxy);
         alwaysProxy.setMinHeight(dp(48));
         options.addView(alwaysProxy);
-        options.addView(text("Mati (default): tiap download ditanya dulu, lewat proxy "
-                + "(aman, makan kuota) atau langsung (cepat, IP asli kelihatan). "
-                + "Nyala: tidak ditanya, selalu lewat proxy.",
+        options.addView(text("Jika akun memakai proxy, kamu bisa memilih rute untuk setiap unduhan. "
+                + "Unduhan langsung memperlihatkan IP koneksi perangkat ke server tujuan. "
+                + "Nyalakan opsi ini untuk selalu memakai proxy akun.",
                 12, MUTED, false));
         CheckBox kbLock = new CheckBox(this);
         kbLock.setText("Kunci keyboard (tidak pernah muncul di akun ini)");
@@ -529,11 +572,9 @@ public class MainActivity extends Activity {
         syncTz.setChecked(a.syncTzLang);
         syncTz.setMinHeight(dp(48));
         options.addView(syncTz);
-        options.addView(text("Halaman muse.ai melihat zona waktu & bahasa negara "
-                + "proxy (dari hasil Cek IP terakhir), bukan HP ini. GPS dan "
-                + "WebRTC selalu diblokir. Catatan jujur: ini penyamaran "
-                + "level halaman, server tetap melihat negara dari IP keluar. "
-                + "Cek IP dulu sekali biar negaranya ketahuan.",
+        options.addView(text("Pilih IP dan negara di Cek IP untuk menyesuaikan zona waktu dan bahasa. "
+                + "Hasilnya bergantung pada halaman dan WebView. Izin lokasi dinonaktifkan. "
+                + "Tes Kebocoran belum menguji lalu lintas WebRTC.",
                 12, MUTED, false));
         EditText manualTz = field("Zona waktu manual (mis. America/New_York)", a.manualTimezone, false);
         options.addView(label("Zona waktu manual (boleh kosong)"));
@@ -630,7 +671,7 @@ public class MainActivity extends Activity {
                 }
                 accounts.set(accounts.indexOf(existing), a);
             }
-            store.save(accounts);
+            if (!saveAccounts()) return;
             toast("Tersimpan");
             showAccountList();
         });
@@ -664,18 +705,20 @@ public class MainActivity extends Activity {
 
     private void showBatchImport() {
         editing = true;
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout root = column();
         root.setBackgroundColor(BG);
         root.setPadding(dp(16), dp(20), dp(16), dp(16));
         root.addView(formHeader("Impor proxy"));
         root.addView(text("Tempel satu proxy per baris, lalu periksa pratinjau. "
-                + "Setiap proxy valid menjadi akun baru. Duplikat dilewati.", 15, MUTED, false));
+                + "Setiap proxy valid menjadi akun baru. Duplikat dilewati. "
+                + "Kata sandi ke proxy HTTP dan SOCKS5 biasa dikirim tanpa enkripsi.", 15, MUTED, false));
 
         EditText input = new EditText(this);
         input.setHint("user:pass@host:8080\nuser:pass@host:1080\nhttps://token.host:7149");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        protectInput(input);
         input.setMinLines(6);
         input.setTextSize(15);
         LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(-1, -2);
@@ -747,7 +790,7 @@ public class MainActivity extends Activity {
                 a.password = pr.password;
                 accounts.add(a);
             }
-            store.save(accounts);
+            if (!saveAccounts()) return;
             toast(r.valid.size() + " akun dibuat");
             showAccountList();
         });
@@ -782,7 +825,7 @@ public class MainActivity extends Activity {
         copy.manualLocale = a.manualLocale;
         // lastIp sengaja kosong: salinan belum pernah dicek.
         accounts.add(copy);
-        store.save(accounts);
+        if (!saveAccounts()) return;
         toast("Akun diduplikat: " + copy.name + " (sesi login baru, belum login)");
         showAccountList();
     }
@@ -802,7 +845,7 @@ public class MainActivity extends Activity {
                             ProfileStore.getInstance().deleteProfile(a.profileName());
                             toast("Sesi " + a.name + " dihapus");
                         } catch (Exception e) {
-                            toast("Gagal hapus sesi: " + e.getMessage());
+                            toast("Gagal menghapus sesi. Tutup akun dan coba lagi.");
                         }
                     } else {
                         CookieManager.getInstance().removeAllCookies(null);
@@ -1049,6 +1092,7 @@ public class MainActivity extends Activity {
 
         WebSettings s = webView.getSettings();
         s.setAllowFileAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -1089,34 +1133,8 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                // Kamera/mikrofon: hanya muse.ai, dan selalu tanya dulu.
-                String origin = request.getOrigin() == null
-                        ? "" : request.getOrigin().toString();
-                if (!UploadFinder.isMuseUrl(origin) || activeAccount != a || webView != opened) {
-                    request.deny();
-                    return;
-                }
-                StringBuilder what = new StringBuilder();
-                for (String r : request.getResources()) {
-                    if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)
-                            && !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) {
-                        request.deny();
-                        return;
-                    }
-                    if (what.length() > 0) what.append(", ");
-                    what.append(PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)
-                            ? "kamera" : PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
-                            ? "mikrofon" : r);
-                }
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Izin " + what + "?")
-                        .setMessage("muse.ai minta akses " + what
-                                + " buat akun " + a.name + ".")
-                        .setPositiveButton("Izinkan", (d, w) ->
-                                request.grant(request.getResources()))
-                        .setNegativeButton("Tolak", (d, w) -> request.deny())
-                        .setOnCancelListener(d -> request.deny())
-                        .show();
+                // Versi uji tidak meminta izin kamera atau mikrofon di manifest.
+                request.deny();
             }
 
             @Override
@@ -1130,10 +1148,9 @@ public class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
-                if (view != webView || !routeReady) return false;
-                if (fileChooserCallback != null) {
-                    fileChooserCallback.onReceiveValue(null);
-                }
+                if (view != webView || !routeReady || loadFailed || pendingPicker != null
+                        || !UploadFinder.isMuseUrl(view.getUrl())) return false;
+                pendingPicker = new UploadRequest();
                 fileChooserCallback = callback;
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1159,22 +1176,27 @@ public class MainActivity extends Activity {
                 }
                 try {
                     startActivityForResult(Intent.createChooser(intent, "Pilih file"),
-                            REQ_FILE_CHOOSER);
+                            pendingPicker.code);
                 } catch (Exception e) {
                     fileChooserCallback = null;
-                    toast("Tidak ada aplikasi pemilih file: " + e.getMessage());
+                    pendingPicker = null;
+                    toast("Pemilih file tidak tersedia.");
                     return false;
                 }
                 return true;
             }
         });
-        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
-                startDownload(url, userAgent, contentDisposition, mimeType));
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            if (webView == opened && activeAccount == a && routeReady) {
+                startDownload(url, userAgent, contentDisposition, mimeType);
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url,
                                       android.graphics.Bitmap favicon) {
                 if (view != webView) return;
+                pageGeneration++;
                 loadFailed = false;
                 // Blokir GPS/WebRTC + samakan zona/bahasa sedini mungkin.
                 injectLeakGuard(view, a);
@@ -1205,21 +1227,13 @@ public class MainActivity extends Activity {
                         + "var m=document.createElement('meta');m.name='viewport';"
                         + "m.content='width=device-width, initial-scale=1';"
                         + "document.head.appendChild(m);}})()", null);
-                // v3.6: file terpilih yang tadi tidak ketemu input-nya
-                // dicoba suntik lagi setelah halaman termuat.
-                if (activeAccount == a && pendingUploadAccount == a
-                        && pendingUploadUris != null && !pendingUploadUris.isEmpty()
-                        && UploadFinder.isMuseUrl(url)) {
-                    List<Uri> retry = pendingUploadUris;
-                    pendingUploadUris = null;
-                    pendingUploadAccount = null;
-                    injectPickedFiles(a, retry, true);
-                }
             }
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url,
                                                boolean isReload) {
+                if (view != webView) return;
+                pageGeneration++;
                 // Navigasi SPA juga dihitung, biar hint basi tidak salah tembak.
                 lastNavigationMs = System.currentTimeMillis();
                 staleHintShown = false;
@@ -1230,8 +1244,7 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame() && activeAccount == a && view == webView) {
                     loadFailed = true;
                     // Fail-closed: tampilkan error, JANGAN matikan proxy diam-diam.
-                    setStatus("GAGAL MUAT: " + error.getDescription()
-                            + " — proxy TIDAK dimatikan. Cek proxy lalu Reload, atau kembali ke daftar akun.");
+                    setStatus("Halaman gagal dimuat. Periksa koneksi dan muat ulang.");
                 }
             }
         });
@@ -1309,8 +1322,7 @@ public class MainActivity extends Activity {
                 bridge = new LocalProxyBridge(a.proxyType, a.host, a.port, a.username, a.password);
                 localPort = bridge.start();
             } catch (Exception e) {
-                setStatus("BERHENTI: jembatan proxy lokal gagal jalan (" + e.getMessage()
-                        + "). Halaman tidak dimuat.");
+                setStatus("Koneksi proxy gagal. Halaman tidak dimuat.");
                 return;
             }
             proxyRule = "http://127.0.0.1:" + localPort;
@@ -1328,11 +1340,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_UPLOAD_PICKER) {
-            Account a = activeAccount;
-            if (resultCode != RESULT_OK || data == null || a == null
-                    || webView == null || !UploadFinder.isMuseUrl(webView.getUrl())) return;
-            List<Uri> picked = new ArrayList<>();
+        UploadRequest request = pendingPicker;
+        if (request == null || request.code != requestCode) return;
+        pendingPicker = null;
+        ValueCallback<Uri[]> callback = fileChooserCallback;
+        fileChooserCallback = null;
+        List<Uri> picked = new ArrayList<>();
+        if (resultCode == RESULT_OK && data != null && request.current()) {
             if (data.getClipData() != null) {
                 for (int i = 0; i < data.getClipData().getItemCount(); i++) {
                     picked.add(data.getClipData().getItemAt(i).getUri());
@@ -1340,24 +1354,25 @@ public class MainActivity extends Activity {
             } else if (data.getData() != null) {
                 picked.add(data.getData());
             }
-            if (!picked.isEmpty()) injectPickedFiles(a, picked, false);
-            return;
         }
-        if (requestCode != REQ_FILE_CHOOSER || fileChooserCallback == null) return;
-        Uri[] result = null;
-        if (resultCode == RESULT_OK && data != null) {
-            if (data.getClipData() != null) {
-                int count = data.getClipData().getItemCount();
-                result = new Uri[count];
-                for (int i = 0; i < count; i++) {
-                    result[i] = data.getClipData().getItemAt(i).getUri();
-                }
-            } else if (data.getData() != null) {
-                result = new Uri[]{data.getData()};
+        for (Uri uri : picked) {
+            if (!safeSelectedFile(uri)) {
+                picked = new ArrayList<>();
+                toast("Pilihan file tidak valid.");
+                break;
             }
         }
-        fileChooserCallback.onReceiveValue(result);
-        fileChooserCallback = null;
+        if (callback != null) {
+            callback.onReceiveValue(picked.isEmpty() ? null : picked.toArray(new Uri[0]));
+        } else if (!picked.isEmpty()) {
+            injectPickedFiles(request, picked);
+        }
+    }
+
+    boolean safeSelectedFile(Uri uri) {
+        if (uri == null || !"content".equals(uri.getScheme()) || uri.getHost() == null
+                || uri.getUserInfo() != null) return false;
+        return !(getPackageName() + ".fileprovider").equalsIgnoreCase(uri.getHost());
     }
 
     /**
@@ -1375,6 +1390,8 @@ public class MainActivity extends Activity {
             toast("Upload hanya buat halaman muse.ai");
             return;
         }
+        if (pendingPicker != null || loadFailed) return;
+        pendingPicker = new UploadRequest();
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -1382,9 +1399,10 @@ public class MainActivity extends Activity {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivityForResult(Intent.createChooser(intent, "Pilih file"),
-                    REQ_UPLOAD_PICKER);
+                    pendingPicker.code);
         } catch (Exception e) {
-            toast("Tidak ada aplikasi pemilih file: " + e.getMessage());
+            pendingPicker = null;
+            toast("Pemilih file tidak tersedia.");
         }
     }
 
@@ -1425,9 +1443,9 @@ public class MainActivity extends Activity {
      * via ContentResolver di thread latar, kirim base64 per 256KB lewat
      * evaluateJavascript berurutan, rakit File+DataTransfer di halaman.
      * Total >60MB = peringatan + cara lama. Input tidak ketemu = URI
-     * disimpan, dicoba lagi setelah halaman termuat.
+     * dibuang agar file tidak pernah dicoba ulang di halaman berikutnya.
      */
-    private void injectPickedFiles(Account a, List<Uri> uris, boolean isRetry) {
+    private void injectPickedFiles(UploadRequest request, List<Uri> uris) {
         ProgressDialog progress = new ProgressDialog(this);
         progress.setTitle("Menyiapkan file\u2026");
         progress.setMessage("Membaca file terpilih\u2026");
@@ -1446,13 +1464,17 @@ public class MainActivity extends Activity {
                     files.add(f);
                     if (UploadInjector.shouldUseLegacy(total)) break;
                 } catch (Exception e) {
-                    error = e.getMessage();
+                    error = "Gagal membaca file terpilih.";
                     break;
                 }
             }
             final long totalBytes = total;
             final String readError = error;
             runOnUiThread(() -> {
+                if (!request.current()) {
+                    progress.dismiss();
+                    return;
+                }
                 if (readError != null) {
                     progress.dismiss();
                     toast("Gagal membaca file: " + readError);
@@ -1462,37 +1484,27 @@ public class MainActivity extends Activity {
                     progress.dismiss();
                     toast("File terlalu besar buat jalur cepat (>60MB), "
                             + "pakai cara lama ya");
-                    triggerUploadLegacy(a);
-                    return;
-                }
-                if (webView == null || activeAccount != a || !UploadFinder.isMuseUrl(webView.getUrl())) {
-                    progress.dismiss();
+                    triggerUploadLegacy(request.account);
                     return;
                 }
                 webView.evaluateJavascript(UploadInjector.JS_FIND_INPUT, value -> {
                     String status = value == null ? "" : value.replace("\"", "").trim();
                     if (!"input".equals(status)) {
                         progress.dismiss();
-                        pendingUploadUris = uris;
-                        pendingUploadAccount = a;
-                        toast("Input upload belum ketemu di halaman ini. "
-                                + "Nyalakan Mode desktop / Reload, file terpilih "
-                                + "dicoba lagi otomatis setelah halaman termuat.");
-                        setStatus(statusPrefix(a)
-                                + " \u2022 upload menunggu halaman siap\u2026");
+                        toast("Kolom upload tidak ditemukan. Pilih ulang file setelah halaman siap.");
                         return;
                     }
-                    sendFileChunks(a, files, 0, 0, 0, totalBytes, progress);
+                    sendFileChunks(request, files, 0, 0, 0, totalBytes, progress);
                 });
             });
         }, "upload-inject").start();
     }
 
     /** Kirim potongan base64 berurutan: file ke-fi, potongan ke-ci. */
-    private void sendFileChunks(Account a, List<PickedFile> files, int fi, int ci,
+    private void sendFileChunks(UploadRequest request, List<PickedFile> files, int fi, int ci,
                                 long sentBytes, long totalBytes,
                                 ProgressDialog progress) {
-        if (webView == null || activeAccount != a || !UploadFinder.isMuseUrl(webView.getUrl())) {
+        if (!request.current()) {
             progress.dismiss();
             return;
         }
@@ -1500,16 +1512,16 @@ public class MainActivity extends Activity {
             webView.evaluateJavascript(UploadInjector.JS_FINISH, value -> {
                 progress.dismiss();
                 String status = value == null ? "" : value.replace("\"", "").trim();
+                if (!request.current()) return;
                 if (status.startsWith("ok:")) {
                     toast("File masuk ke halaman, upload jalan\u2026");
-                    setStatus(statusPrefix(a) + " \u2022 " + status.substring(3)
+                    setStatus(statusPrefix(request.account) + " \u2022 " + status.substring(3)
                             + " file diserahkan ke halaman, menunggu upload\u2026");
                 } else if ("none".equals(status)) {
                     toast("Input upload hilang dari halaman. "
                             + "Reload lalu tap Upload lagi.");
                 } else {
-                    toast("Upload gagal disiapkan: " + status
-                            + ". Coba menu \u22ee Upload file (cara lama).");
+                    toast("Upload gagal disiapkan. Coba menu \u22ee Upload file (cara lama).");
                 }
             });
             return;
@@ -1518,13 +1530,13 @@ public class MainActivity extends Activity {
         if (ci == 0) {
             progress.setMessage("Menyiapkan " + f.name + "\u2026");
             webView.evaluateJavascript(UploadInjector.jsBeginFile(f.name, f.mime),
-                    v -> sendFileChunks(a, files, fi, 1, sentBytes, totalBytes, progress));
+                    v -> sendFileChunks(request, files, fi, 1, sentBytes, totalBytes, progress));
             return;
         }
         int chunkIndex = ci - 1;
         int chunks = UploadInjector.chunkCount(f.bytes.length);
         if (chunkIndex >= chunks) {
-            sendFileChunks(a, files, fi + 1, 0, sentBytes, totalBytes, progress);
+            sendFileChunks(request, files, fi + 1, 0, sentBytes, totalBytes, progress);
             return;
         }
         int len = UploadInjector.chunkLength(f.bytes.length, chunkIndex);
@@ -1536,7 +1548,7 @@ public class MainActivity extends Activity {
             progress.setProgress((int) (newSent * 100 / totalBytes));
         }
         webView.evaluateJavascript(UploadInjector.jsChunk(b64),
-                v -> sendFileChunks(a, files, fi, ci + 1, newSent, totalBytes, progress));
+                v -> sendFileChunks(request, files, fi, ci + 1, newSent, totalBytes, progress));
     }
 
     /** Baca satu URI terpilih; nama+MIME dari provider, batas byte dijaga. */
@@ -1640,8 +1652,8 @@ public class MainActivity extends Activity {
     private void forceShowKeyboard(Account a) {
         if (a.keyboardLocked) {
             a.keyboardLocked = false;
-            store.save(accounts);
-                toast("⌨ Kunci keyboard dibuka");
+            if (!saveAccounts()) return;
+            toast("⌨ Kunci keyboard dibuka");
         }
         if (webView == null) return;
         webView.evaluateJavascript(keyboardGuardJs(false), null);
@@ -1711,7 +1723,7 @@ public class MainActivity extends Activity {
 
     private void toggleKeyboardLock(Account a) {
         a.keyboardLocked = !a.keyboardLocked;
-        store.save(accounts);
+        if (!saveAccounts()) return;
         if (webView != null) {
             webView.evaluateJavascript(keyboardGuardJs(a.keyboardLocked), null);
         }
@@ -1809,7 +1821,7 @@ public class MainActivity extends Activity {
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 11:
-                    cekIp(a, statusBar);
+                    chooseIpCheck(a, statusBar, false);
                     return true;
                 case 12:
                     if (routeReady && webView != null) webView.loadUrl(HOME_URL);
@@ -1822,7 +1834,7 @@ public class MainActivity extends Activity {
                     return true;
                 case 1:
                     a.desktopMode = !a.desktopMode;
-                    store.save(accounts);
+                    if (!saveAccounts()) return true;
                     if (routeReady && webView != null) {
                         webView.getSettings().setUserAgentString(
                                 a.desktopMode ? DESKTOP_UA : defaultUserAgent);
@@ -1841,11 +1853,11 @@ public class MainActivity extends Activity {
                     forceShowKeyboard(a);
                     return true;
                 case 9:
-                    leakTest(a);
+                    chooseIpCheck(a, null, true);
                     return true;
                 case 10:
                     a.syncTzLang = !a.syncTzLang;
-                    store.save(accounts);
+                    if (!saveAccounts()) return true;
                     toast(a.syncTzLang
                             ? "Zona waktu & bahasa ikut proxy, memuat ulang…"
                             : "Zona waktu & bahasa HP lagi, memuat ulang…");
@@ -1867,7 +1879,7 @@ public class MainActivity extends Activity {
     /**
      * Unduh file dari WebView (v3.4: pilihan rute per download).
      * Akun berproxy + setting "selalu lewat proxy" mati = dialog dulu:
-     * Lewat Proxy (aman, fail-closed, makan kuota) atau Langsung (cepat,
+     * Lewat Proxy (memakai kuota proxy) atau Langsung (cepat,
      * IP asli + cookie terlihat server tujuan). Akun tanpa proxy atau
      * setting nyala = tanpa dialog.
      */
@@ -1889,25 +1901,24 @@ public class MainActivity extends Activity {
             startDataDownload(a, url, contentDisposition, mimeType);
             return;
         }
-        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
-            toast("Download jenis ini belum didukung aplikasi kita");
+        if (url == null || !url.startsWith("https://")) {
+            toast("Unduhan jaringan memerlukan HTTPS.");
             return;
         }
         Downloader.Route route = Downloader.decideRoute(a.hasProxy(), a.downloadAlwaysProxy);
         if (route == Downloader.Route.ASK) {
-            String host = url;
+            String host = "Tidak diketahui";
             try {
                 String h = new java.net.URI(url).getHost();
                 if (h != null && !h.isEmpty()) host = h;
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) { return; }
             String fileHint = Downloader.fileNameFrom(contentDisposition, url, mimeType);
             new AlertDialog.Builder(this)
                     .setTitle("Download file")
                     .setMessage(fileHint + "\nDari: " + host + "\n\n"
-                            + "Lewat proxy: aman, IP asli tersembunyi, tapi lebih "
-                            + "lambat dan memotong kuota proxy sebesar ukuran file.\n\n"
-                            + "Langsung: cepat dan kuota utuh, tapi server tujuan "
-                            + "melihat IP asli kamu bersama cookie sesi akun ini.")
+                            + "Lewat proxy memakai kuota proxy. Unduhan langsung memperlihatkan "
+                            + "IP koneksi perangkat ke server tujuan.\n\n"
+                            + "Kedua rute dapat menyertakan cookie akun untuk URL HTTPS awal.")
                     .setPositiveButton("Lewat Proxy", (d, w) ->
                             doDownload(a, url, userAgent, mimeType, true))
                     .setNeutralButton("Langsung", (d, w) ->
@@ -1958,8 +1969,8 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     progress.dismiss();
-                    toast("Download GAGAL: " + e.getMessage());
-                    setStatus("Download GAGAL: " + e.getMessage()
+                    toast("Download gagal. Periksa koneksi atau ruang penyimpanan.");
+                    setStatus("Download gagal."
                             + (viaProxy && a.hasProxy()
                                     ? " — tidak dialihkan ke koneksi langsung." : ""));
                 });
@@ -2038,13 +2049,13 @@ public class MainActivity extends Activity {
                 try {
                     out = sink.open(fileName, mime, size);
                 } catch (Exception e) {
-                    finishBlobDownload(progress, null, e.getMessage());
+                    finishBlobDownload(progress, null, "Penyimpanan file gagal.");
                     return;
                 }
                 pullBlobChunk(progress, sink, out, fileName, size, 0);
             } else if (status != null && status.startsWith("error:")) {
                 finishBlobDownload(progress, null,
-                        "halaman gagal membaca file: " + status.substring(6));
+                        "halaman gagal membaca file");
             } else if (status == null || status.equals("none")) {
                 finishBlobDownload(progress, null,
                         "file di halaman hilang (halaman mungkin reload),"
@@ -2071,7 +2082,7 @@ public class MainActivity extends Activity {
                 sink.commit();
             } catch (Exception e) {
                 sink.abort();
-                finishBlobDownload(progress, null, e.getMessage());
+                finishBlobDownload(progress, null, "Penyimpanan file gagal.");
                 return;
             }
             finishBlobDownload(progress, fileName, null, sink);
@@ -2102,7 +2113,7 @@ public class MainActivity extends Activity {
                     try { out.close(); } catch (Exception ignored) {}
                     sink.abort();
                     runOnUiThread(() -> finishBlobDownload(progress, null,
-                            "gagal menulis file: " + e.getMessage()));
+                            "Gagal menulis file."));
                     return;
                 }
                 long done = offset + length;
@@ -2171,8 +2182,8 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    toast("Download GAGAL: " + e.getMessage());
-                    setStatus("Download GAGAL: " + e.getMessage());
+                    toast("Download gagal. Periksa koneksi atau ruang penyimpanan.");
+                    setStatus("Download gagal.");
                 });
             }
         }, "data-download").start();
@@ -2230,8 +2241,7 @@ public class MainActivity extends Activity {
             toast("Tidak ada aplikasi untuk membuka file ini. "
                     + "File tetap tersimpan di folder Downloads.");
         } catch (Exception e) {
-            toast("Gagal membuka file: " + e.getMessage()
-                    + ". File tetap tersimpan di folder Downloads.");
+            toast("Gagal membuka file. File tetap tersimpan di folder Downloads.");
         }
     }
 
@@ -2347,14 +2357,30 @@ public class MainActivity extends Activity {
 
     /**
      * Panel Tes Kebocoran: IP+negara lewat proxy, zona waktu & bahasa
-     * yang dilihat halaman, GPS/WebRTC diblokir, kesimpulan selaras.
+     * yang dilihat halaman, status skrip, dan batas pengujian.
      * Dari kartu akun (halaman belum dibuka) nilai halaman ditandai
      * belum dicek; dari menu WebView nilai halaman diambil live.
      */
-    private void leakTest(Account a) {
+    private void chooseIpCheck(Account a, TextView target, boolean privacy) {
+        new AlertDialog.Builder(this)
+                .setTitle(privacy ? "Tes Kebocoran" : "Cek IP")
+                .setMessage("Pilih satu layanan HTTPS. Layanan melihat IP koneksi akun. "
+                        + "Nama akun dan cookie Muse tidak dikirim.\n\n"
+                        + "IP saja menggunakan ipify.org. IP dan negara menggunakan country.is.")
+                .setPositiveButton("IP saja", (d, w) -> runIpCheck(a, target, privacy, false))
+                .setNeutralButton("IP dan negara", (d, w) -> runIpCheck(a, target, privacy, true))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    private void runIpCheck(Account a, TextView target, boolean privacy, boolean country) {
+        if (privacy) leakTest(a, country);
+        else cekIp(a, target, country);
+    }
+
+    private void leakTest(Account a, boolean country) {
         toast("Tes kebocoran jalan…");
         final String[] pageProbe = {null};
-        final boolean pageOpen = webView != null && activeAccount == a;
+        final boolean pageOpen = webView != null && activeAccount == a && routeReady && !loadFailed;
         final java.util.concurrent.CountDownLatch latch =
                 new java.util.concurrent.CountDownLatch(pageOpen ? 2 : 1);
         if (pageOpen) {
@@ -2367,10 +2393,9 @@ public class MainActivity extends Activity {
             IpChecker.Result r = null;
             String ipError = null;
             try {
-                r = IpChecker.checkExitIpAndCountry(a);
-
+                r = IpChecker.check(a, country);
             } catch (Exception e) {
-                ipError = e.getClass().getSimpleName() + " — " + e.getMessage();
+                ipError = "layanan atau rute tidak tersedia";
             }
             latch.countDown();
             try { latch.await(5, java.util.concurrent.TimeUnit.SECONDS); }
@@ -2384,7 +2409,7 @@ public class MainActivity extends Activity {
         }, "tes-kebocoran").start();
     }
 
-    private void showLeakResult(Account a, IpChecker.Result r, String ipError,
+    void showLeakResult(Account a, IpChecker.Result r, String ipError,
                                 String probeJson, boolean pageOpen) {
         StringBuilder sb = new StringBuilder();
         sb.append("Akun: ").append(a.name)
@@ -2419,12 +2444,19 @@ public class MainActivity extends Activity {
             sb.append("Zona waktu & bahasa halaman: belum dicek "
                     + "(buka akunnya, lalu Tes Kebocoran dari menu ⋮)\n");
         }
-        sb.append("GPS: diblokir\n");
-        sb.append("WebRTC: diblokir").append(pageOpen
-                ? (blocked ? " (terpasang di halaman)" : " (belum terpasang, Reload halaman)")
-                : "").append("\n");
-        sb.append("Kamera/mikrofon: tanya dulu, hanya muse.ai\n\n");
-        if (!a.syncTzLang) {
+        sb.append("Izin lokasi WebView dinonaktifkan.\n");
+        sb.append("WebRTC belum diuji lewat jaringan. ");
+        if (!pageOpen || pageTz == null) {
+            sb.append("Status skrip belum diperiksa.");
+        } else {
+            sb.append(blocked ? "Halaman melaporkan skrip aktif." : "Skrip belum terkonfirmasi.");
+        }
+        sb.append("\nAplikasi tidak meminta izin kamera atau mikrofon.\n\n");
+        sb.append("Tes ini memeriksa rute aplikasi dan informasi halaman. "
+                + "Kecocokan zona waktu dan bahasa tidak membuktikan IP atau data lain aman.\n");
+        if (r == null || r.countryCode == null) {
+            sb.append("Pilih IP dan negara untuk membandingkan pengaturan halaman.");
+        } else if (!a.syncTzLang) {
             sb.append("⚠ Samakan zona waktu & bahasa masih MATI buat akun ini. "
                     + "Nyalakan di Edit akun atau menu ⋮ pas akun dibuka.");
         } else if (expected == null || !expected.known()) {
@@ -2461,18 +2493,18 @@ public class MainActivity extends Activity {
             a.lastCountry = r.country == null ? "" : r.country;
             a.lastCountryCode = r.countryCode == null ? "" : r.countryCode;
             a.lastIpAt = System.currentTimeMillis();
-            store.save(accounts);
+            if (!saveAccounts()) return false;
         }
         return !editing && (activeAccount == null || activeAccount == a);
     }
 
-    private void cekIp(Account a, TextView target) {
+    private void cekIp(Account a, TextView target, boolean country) {
         toast("Mengecek IP keluar…");
         new Thread(() -> {
             String msg;
             IpChecker.Result r = null;
             try {
-                r = IpChecker.checkExitIpAndCountry(a);
+                r = IpChecker.check(a, country);
                 StringBuilder sb = new StringBuilder();
                 sb.append("IP: ").append(r.ip);
                 if (r.country != null) {
@@ -2487,8 +2519,7 @@ public class MainActivity extends Activity {
                 sb.append("\nWaktu cek: ").append(r.elapsedMs).append(" ms");
                 msg = sb.toString();
             } catch (Exception e) {
-                msg = "Cek IP GAGAL (" + a.name + "): " + e.getClass().getSimpleName()
-                        + " — " + e.getMessage();
+                msg = "Cek IP gagal. Periksa koneksi dan pengaturan proxy.";
             }
             String finalMsg = msg;
             IpChecker.Result result = r;
@@ -2550,8 +2581,8 @@ public class MainActivity extends Activity {
         }
         mouseMode = false;
         mouseOverlay = null;
-        pendingUploadUris = null;
-        pendingUploadAccount = null;
+        pendingPicker = null;
+        pageGeneration++;
         if (webView != null) {
             ViewGroup parent = (ViewGroup) webView.getParent();
             if (parent != null) parent.removeView(webView);
@@ -2589,6 +2620,13 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private void protectInput(EditText field) {
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);
+        field.setImeOptions(field.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        if (Build.VERSION.SDK_INT >= 29) field.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+    }
+
     private EditText field(String hint, String value, boolean password) {
         EditText e = new EditText(this);
         e.setHint(hint);
@@ -2603,6 +2641,7 @@ public class MainActivity extends Activity {
         if (password) {
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         }
+        protectInput(e);
         return e;
     }
 

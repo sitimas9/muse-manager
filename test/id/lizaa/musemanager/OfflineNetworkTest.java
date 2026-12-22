@@ -70,7 +70,22 @@ public final class OfflineNetworkTest {
         String url = "http://file.example/test";
         Downloader.download(a, url, "id=test", null, null, sink, null);
         check(first.request().startsWith("CONNECT file.example:80 "), "tujuan HTTP");
-        check(first.request().contains("Cookie: id=test"), "cookie untuk asal");
+        check(!first.request().contains("Cookie:"), "cookie dilarang untuk HTTP");
+        check(Downloader.allowCookie(URI.create("https://file.example/path"), URI.create("https://file.example/path"), 0), "cookie ke URL HTTPS awal");
+        check(!Downloader.allowCookie(URI.create("https://file.example/path"), URI.create("https://file.example/other"), 1), "path redirect tanpa cookie");
+        check(!Downloader.allowCookie(URI.create("https://file.example/path"), URI.create("https://file.example/path"), 2), "kembali setelah redirect");
+        try {
+            Downloader.resolveRedirect(URI.create("https://file.example"), "http://file.example/f");
+            throw new AssertionError("redirect turun ke HTTP");
+        } catch (IOException expected) {
+            check(true, "tolak downgrade");
+        }
+        try {
+            Downloader.parseHttpUri("https://test:sample@file.example/x");
+            throw new AssertionError("userinfo diterima");
+        } catch (IOException expected) {
+            check(!expected.getMessage().contains("sample"), "jangan kutip kredensial");
+        }
         check(last.request().startsWith("CONNECT cdn.example:80 "), "redirect");
         check(!last.request().contains("Cookie:"), "cookie dilepas saat host ganti");
         check(sink.committed && !sink.aborted && "abcde".equals(sink.data.toString("UTF-8")), "chunked");
@@ -107,6 +122,53 @@ public final class OfflineNetworkTest {
             check(reject.request().startsWith("CONNECT api.ipify.org:443 "), "tujuan IP");
         }
 
+        MemorySocket country = new MemorySocket("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+        a.name = "SYNTHETIC_NAME";
+        try {
+            IpChecker.check(a, true);
+            throw new AssertionError("penolakan tidak ditangani");
+        } catch (IOException expected) {
+            check(country.request().startsWith("CONNECT api.country.is:443 "), "cek negara memakai HTTPS");
+            check(!country.request().contains(a.name) && !country.request().contains("Cookie:"), "tanpa data akun");
+        }
+        IpChecker.Result geo = IpChecker.parseCountryResponse("{\"ip\":\"192.0.2.9\",\"country\":\"ID\"}");
+        check("ID".equals(geo.countryCode) && "192.0.2.9".equals(geo.ip), "IP dan negara satu respons");
+        check(IpChecker.parseCountryResponse("{\"ip\":\"2001:db8::1\"}").countryCode == null,
+                "IP tetap tersedia meskipun negara kosong");
+        try {
+            IpChecker.parseCountryResponse("{\"ip\":\"INVALID_VALUE\"}");
+            throw new AssertionError("IP tidak valid diterima");
+        } catch (IOException expected) {
+            check(!expected.getMessage().contains("INVALID_VALUE"), "jangan tampilkan nilai tak valid");
+        }
+        // Periksa byte permintaan yang akan ditulis di dalam TLS.
+        for (String host : new String[]{"api.ipify.org", "api.country.is"}) {
+            ByteArrayOutputStream wire = new ByteArrayOutputStream();
+            String path = host.equals("api.ipify.org") ? "/?format=json" : "/";
+            IpChecker.writeGet(wire, host, path);
+            String request = wire.toString(StandardCharsets.ISO_8859_1);
+            check(request.startsWith("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n"),
+                    "tujuan cek IP");
+            check(!request.contains("Cookie:") && !request.contains("Authorization:")
+                    && !request.contains(a.name) && request.endsWith("\r\n\r\n"),
+                    "tanpa autentikasi atau nama akun ke layanan IP");
+        }
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        URI target = URI.create("https://file.example/path");
+        Downloader.writeRequest(wire, target, target.getHost(), 443, true, "id=test", null);
+        String downloadRequest = wire.toString(StandardCharsets.ISO_8859_1);
+        check(downloadRequest.contains("\r\nCookie: id=test\r\n")
+                && !downloadRequest.contains("Proxy-Authorization:"), "header HTTPS awal");
+        for (String invalid : new String[]{"id=test\r", "id=test\n"}) {
+            wire.reset();
+            try {
+                Downloader.writeRequest(wire, target, target.getHost(), 443, true, invalid, null);
+                throw new AssertionError("header tidak valid diterima");
+            } catch (IOException expected) {
+                check(wire.size() == 0 && !expected.getMessage().contains("id=test"),
+                        "tolak header tanpa membocorkan isi");
+            }
+        }
         a.proxyType = "socks5";
         MemorySocket socks = new MemorySocket("\005\000\005\000\000\001\177\000\000\001\000\120*");
         try (Socket tunnel = ProxyTunnel.open(a, "file.example", 443, 1000)) {

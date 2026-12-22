@@ -129,8 +129,8 @@ public final class UploadInjector {
             + "input.dispatchEvent(new Event('input',{bubbles:true}));"
             + "input.dispatchEvent(new Event('change',{bubbles:true}));"
             + "var n=dt.files.length;"
-            + "window.__mmUpFiles=[];window.__mmUpInput=null;"
             + "return 'ok:'+n;"
-            + "}catch(e){return 'error:'+(e&&e.message?e.message:e);}"
+            + "}catch(e){return 'error';}"
+            + "finally{window.__mmUpFiles=[];window.__mmUpInput=null;}"
             + "})()";
 }

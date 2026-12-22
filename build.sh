@@ -80,8 +80,8 @@ echo "== aapt2 compile+link =="
   --custom-package id.lizaa.musemanager --java build/gen \
   --min-sdk-version 26 \
   --target-sdk-version 35 \
-  --version-code 15 \
-  --version-name 3.12-preview \
+  --version-code 16 \
+  --version-name 3.12.1-preview \
   build/res.zip
 
 echo "== javac =="
@@ -109,9 +109,9 @@ if [ ! -f preview.keystore ]; then
     -dname "CN=Android Debug,O=Muse Manager Ours,C=ID"
 fi
 "$BT/apksigner" sign --ks preview.keystore --ks-pass pass:android --key-pass pass:android \
-  --out Muse-Manager-v3.12-preview.apk build/app-aligned.apk
-"$BT/apksigner" verify --verbose Muse-Manager-v3.12-preview.apk
+  --out Muse-Manager-v3.12.1-preview.apk build/app-aligned.apk
+"$BT/apksigner" verify --verbose Muse-Manager-v3.12.1-preview.apk
 
 echo "== selesai =="
-ls -lh Muse-Manager-v3.12-preview.apk
-sha256sum Muse-Manager-v3.12-preview.apk
+ls -lh Muse-Manager-v3.12.1-preview.apk
+sha256sum Muse-Manager-v3.12.1-preview.apk
